@@ -13,9 +13,16 @@ import {
   HelpCircle,
   Copy,
   Layers,
+  RefreshCw,
+  Save,
+  Mic,
+  Activity,
+  HeartHandshake,
 } from 'lucide-react';
 import { Product, MedicalInfo } from '../types';
 import { db } from '../db/localDatabase';
+import { generateDrugMedicalInfoWithGemini } from '../utils/geminiClient';
+import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 
 interface MedicalInfoManagerProps {
   products: Product[];
@@ -31,6 +38,8 @@ export const MedicalInfoManager: React.FC<MedicalInfoManagerProps> = ({
   const [selectedProduct, setSelectedProduct] = useState<Product>(products[0]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isEditing, setIsEditing] = useState(false);
+  const [isGeneratingAI, setIsGeneratingAI] = useState(false);
+  const [aiSuccessMessage, setAiSuccessMessage] = useState<string | null>(null);
 
   // Edit form state for 8 medical fields
   const [indications, setIndications] = useState('');
@@ -42,12 +51,15 @@ export const MedicalInfoManager: React.FC<MedicalInfoManagerProps> = ({
   const [warnings, setWarnings] = useState('');
   const [patientInstructions, setPatientInstructions] = useState('');
 
-  // Drug interaction checker state
-  const [interactionDrugs, setInteractionDrugs] = useState<string[]>([]);
+  // Voice search
+  const { isListening, startListening, stopListening } = useSpeechRecognition((voiceText) => {
+    setSearchQuery(voiceText);
+  });
 
   const handleSelectProduct = (prod: Product) => {
     setSelectedProduct(prod);
     setIsEditing(false);
+    setAiSuccessMessage(null);
     const m = prod.medicalInfo;
     setIndications(m?.indications || '');
     setDosage(m?.dosage || '');
@@ -57,6 +69,58 @@ export const MedicalInfoManager: React.FC<MedicalInfoManagerProps> = ({
     setAlternatives(m?.alternatives || '');
     setWarnings(m?.warnings || '');
     setPatientInstructions(m?.patientInstructions || '');
+  };
+
+  const handleGenerateWithAI = async () => {
+    if (!selectedProduct) return;
+    setIsGeneratingAI(true);
+    setAiSuccessMessage(null);
+    try {
+      const generated = await generateDrugMedicalInfoWithGemini(
+        selectedProduct.tradeName,
+        selectedProduct.scientificName,
+        selectedProduct.unit
+      );
+
+      setIndications(generated.indications || '');
+      setDosage(generated.dosage || '');
+      setContraindications(generated.contraindications || '');
+      setSideEffects(generated.sideEffects || '');
+      setInteractions(generated.interactions || '');
+      setAlternatives(generated.alternatives || '');
+      setWarnings(generated.warnings || '');
+      setPatientInstructions(generated.patientInstructions || '');
+
+      // Automatically persist to DB
+      const currentProducts = db.getProducts();
+      const pIdx = currentProducts.findIndex((p) => p.id === selectedProduct.id);
+      if (pIdx !== -1) {
+        const updatedMedicalInfo: MedicalInfo = {
+          pharmacologicalAction: generated.pharmacologicalAction || '',
+          indications: generated.indications || '',
+          dosage: generated.dosage || '',
+          contraindications: generated.contraindications || '',
+          sideEffects: generated.sideEffects || '',
+          interactions: generated.interactions || '',
+          drugInteractions: generated.interactions || '',
+          alternatives: generated.alternatives || '',
+          warnings: generated.warnings || '',
+          patientInstructions: generated.patientInstructions || '',
+          counselingTips: generated.patientInstructions || '',
+          pregnancyLactationSafety: generated.pregnancyLactationSafety || '',
+        };
+        currentProducts[pIdx].medicalInfo = updatedMedicalInfo;
+        db.saveProducts(currentProducts);
+        setSelectedProduct({ ...currentProducts[pIdx] });
+        onDataUpdated();
+      }
+
+      setAiSuccessMessage(`تم توليد وتحديث وشرح الدليل الطبي لدواء (${selectedProduct.tradeName}) بواسطة الذكاء الاصطناعي بنجاح وحفظه محلياً!`);
+    } catch (err: any) {
+      alert(err.message || 'تعذر توليد البيانات الطبية. يرجى التحقق من اتصال الإنترنت أو مفتاح Gemini.');
+    } finally {
+      setIsGeneratingAI(false);
+    }
   };
 
   const handleSaveMedicalInfo = (e: React.FormEvent) => {
@@ -95,28 +159,52 @@ export const MedicalInfoManager: React.FC<MedicalInfoManagerProps> = ({
   );
 
   return (
-    <div className="space-y-6 text-right">
+    <div className="space-y-6 text-right pb-10">
       {/* Top Banner */}
       <div className="bg-white rounded-2xl p-6 shadow-xs border border-slate-200">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
           <div>
             <h2 className="text-xl font-black text-slate-900 flex items-center gap-2">
               <FileHeart className="w-6 h-6 text-emerald-600" />
-              قسم المعلومات الدوائية والإرشاد الصيدلاني (Clinical Pharmacology)
+              قسم المعلومات الدوائية والدليل السريري الذكي (Clinical Pharmacology AI)
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              دواعي الاستعمال، الجرعات، موانع الاستعمال، الآثار الجانبية، التداخلات، البدائل الدوائية، والتحذيرات وإرشادات المريض.
+              شرح تفصيلي لدواعي الاستعمال، الجرعات، التداخلات، والبدائل الدوائية مع إمكانية التوليد الآلي بواسطة Gemini.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => window.print()}
               className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-4 h-4 text-slate-600" />
-              طباعة إرشادات الدواء للمريض
+              طباعة إرشادات المريض
             </button>
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={handleGenerateWithAI}
+                disabled={isGeneratingAI || !selectedProduct}
+                className={`px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-700 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 shadow-md ${
+                  isGeneratingAI ? 'opacity-70 cursor-wait' : 'hover:from-emerald-700 hover:to-teal-800 cursor-pointer'
+                }`}
+                title="توليد شرح ومواصفات الدواء بالكامل بالذكاء الاصطناعي وحفظها في الدليل الطبي"
+              >
+                {isGeneratingAI ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin text-amber-300" />
+                    <span>جارٍ التوليد والشرح بالذكاء الاصطناعي...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4 text-amber-300 animate-pulse" />
+                    <span>توليد مواصفات الدواء بالذكاء الاصطناعي ✨</span>
+                  </>
+                )}
+              </button>
+            )}
 
             {canEdit && !isEditing && (
               <button
@@ -124,33 +212,51 @@ export const MedicalInfoManager: React.FC<MedicalInfoManagerProps> = ({
                   handleSelectProduct(selectedProduct);
                   setIsEditing(true);
                 }}
-                className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-xs"
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-xs"
               >
-                تعديل وتحديث البيانات الطبية
+                تعديل يدوي
               </button>
             )}
           </div>
         </div>
+
+        {aiSuccessMessage && (
+          <div className="mt-4 p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-xs text-emerald-900 flex items-center gap-2 animate-fadeIn">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="font-bold">{aiSuccessMessage}</span>
+          </div>
+        )}
       </div>
 
       {/* Main Layout: List of Medications on right, Details on left */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Medication Selector (4 cols) */}
         <div className="lg:col-span-4 bg-white rounded-2xl p-5 shadow-xs border border-slate-200 space-y-4">
-          <div className="relative">
+          <div className="relative flex items-center">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
             <input
               type="text"
               placeholder="ابحث بالاسم التجاري أو العلمي..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pr-9 pl-4 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50"
+              className="w-full pr-9 pl-10 py-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-emerald-600"
             />
+            <button
+              type="button"
+              onClick={isListening ? stopListening : () => startListening('ar-SA')}
+              className={`absolute left-2.5 p-1.5 rounded-lg transition cursor-pointer ${
+                isListening ? 'bg-rose-500 text-white animate-pulse' : 'text-slate-400 hover:text-emerald-700'
+              }`}
+              title={isListening ? 'جارٍ الاستماع... انقر للإيقاف' : 'بحث صوتي بالعربية'}
+            >
+              <Mic className="w-4 h-4" />
+            </button>
           </div>
 
           <div className="space-y-1.5 max-h-[600px] overflow-y-auto pr-1">
             {filteredProducts.map((p) => {
               const isSelected = selectedProduct?.id === p.id;
+              const hasMedical = Boolean(p.medicalInfo?.indications || p.medicalInfo?.dosage);
               return (
                 <div
                   key={p.id}
@@ -163,13 +269,15 @@ export const MedicalInfoManager: React.FC<MedicalInfoManagerProps> = ({
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-xs text-slate-900">{p.tradeName}</span>
-                    <span className="text-[10px] bg-slate-100 text-slate-600 font-mono px-1.5 py-0.5 rounded">
-                      {p.unit}
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                      hasMedical ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
+                    }`}>
+                      {hasMedical ? 'مكتمل الدليل' : 'يحتاج توثيق'}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 font-mono mt-0.5">{p.scientificName}</div>
                   <div className="text-[10px] text-emerald-700 mt-1 truncate">
-                    {p.medicalInfo?.indications || 'لا توجد بيانات مدخلة'}
+                    {p.medicalInfo?.indications || 'انقر لتوليد المواصفات بالذكاء الاصطناعي...'}
                   </div>
                 </div>
               );
@@ -196,16 +304,27 @@ export const MedicalInfoManager: React.FC<MedicalInfoManagerProps> = ({
                   </div>
                 </div>
 
-                <span className="text-xs bg-emerald-100 text-emerald-900 font-bold px-3 py-1 rounded-full">
-                  معتمد في الدليل الدوائي
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs bg-emerald-100 text-emerald-900 font-bold px-3 py-1 rounded-full flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-emerald-700" />
+                    دليل الأدوية السريري
+                  </span>
+                </div>
               </div>
 
               {/* Form or View Mode */}
               {isEditing ? (
                 <form onSubmit={handleSaveMedicalInfo} className="space-y-4 my-6">
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
-                    ✏️ أنت الآن في وضع تعديل البيانات السريرية للدواء. يرجى تحري الدقة العلمية وفق المراجع الطبية المعتمدة.
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center justify-between">
+                    <span>✏️ أنت الآن في وضع تعديل البيانات السريرية للدواء. يمكنك التعديل يدوياً أو التوليد بالذكاء الاصطناعي.</span>
+                    <button
+                      type="button"
+                      onClick={handleGenerateWithAI}
+                      disabled={isGeneratingAI}
+                      className="px-3 py-1 bg-emerald-700 text-white rounded-lg text-xs font-bold hover:bg-emerald-800 cursor-pointer"
+                    >
+                      توليد آلي ⚡
+                    </button>
                   </div>
 
                   <div>
@@ -313,7 +432,7 @@ export const MedicalInfoManager: React.FC<MedicalInfoManagerProps> = ({
                       1. دواعي الاستعمال (Indications)
                     </span>
                     <p className="text-xs text-slate-700 leading-relaxed">
-                      {selectedProduct.medicalInfo?.indications || 'لا توجد بيانات مسجلة'}
+                      {selectedProduct.medicalInfo?.indications || 'لا توجد بيانات مسجلة. اضغط على زر توليد مواصفات الدواء بالذكاء الاصطناعي لشرحه فوراً.'}
                     </p>
                   </div>
 

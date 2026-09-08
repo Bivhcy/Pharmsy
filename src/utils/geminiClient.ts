@@ -707,6 +707,244 @@ export async function chatWithPharmacyAI(
 }
 
 /**
+ * Parse natural language voice or text prompt to extract a new Product card
+ */
+export interface ExtractedNewProduct {
+  tradeName: string;
+  scientificName: string;
+  manufacturer?: string;
+  categoryName?: string;
+  unit?: string;
+  subUnit?: string;
+  subUnitConversion?: number;
+  costPrice?: number;
+  salePrice?: number;
+  reorderLevel?: number;
+  commonNames?: string;
+  barcode?: string;
+  initialQuantity?: number;
+  expiryMonths?: number;
+  medicalInfo?: {
+    indications?: string;
+    dosage?: string;
+    contraindications?: string;
+    sideEffects?: string;
+    interactions?: string;
+    alternatives?: string;
+    warnings?: string;
+    patientInstructions?: string;
+  };
+  summary: string;
+}
+
+export async function extractProductFromPromptWithGemini(
+  prompt: string,
+  existingCategories: { id: string; name: string }[]
+): Promise<ExtractedNewProduct> {
+  const systemInstruction = `أنت خبير صيدلي ومسؤول تكويد وإدخال الأصناف الدوائية لنظام PharmAccount.
+مهمتك استخراج بيانات الصنف الدوائي الجديد من كلام الصيدلي (صوت أو نص) بدقة وإكمال البيانات الصيدلانية الناقصة (كالاسم العلمي، الشركة، الوحدة، ودواعي الاستعمال المقترحة).
+التصنيفات المتاحة في الصيدلية: ${JSON.stringify(existingCategories.map((c) => c.name))}`;
+
+  const promptText = `حلل النص الصوتي/المكتوب التالي واستخرج بطاقة صنف دوائي كاملة:
+"${prompt}"
+
+أعد النتيجة بصيغة JSON حصراً بالشكل:
+{
+  "tradeName": "الاسم التجاري للدواء (مثال: بنادول إكسترا)",
+  "scientificName": "الاسم العلمي والمادة الفعالة (مثال: Paracetamol 500mg + Caffeine 65mg)",
+  "manufacturer": "الشركة المصنعة المقترحة أو المذكورة",
+  "categoryName": "اسم التصنيف الأقرب من القائمة (مثال: مسكنات وأدوية الألم)",
+  "unit": "الوحدة الأساسية (علبة Box، شريط Strip، زجاجة شراب، أمبول، مرهم)",
+  "subUnit": "الوحدة الصغرى إن وجدت (شريط Strip)",
+  "subUnitConversion": 2,
+  "costPrice": 10,
+  "salePrice": 15,
+  "reorderLevel": 10,
+  "commonNames": "الأسماء الشعبية الشائعة مفصولة بفواصل (مثال: احمر، بندول اسود)",
+  "barcode": "رقم باركود عشوائي 13 رقم إن لم يذكر",
+  "initialQuantity": 20,
+  "expiryMonths": 24,
+  "medicalInfo": {
+    "indications": "دواعي الاستعمال الطبية المقترحة",
+    "dosage": "الجرعة المقترحة",
+    "contraindications": "موانع الاستعمال",
+    "sideEffects": "الآثار الجانبية الشائعة",
+    "interactions": "التداخلات الدوائية",
+    "alternatives": "البدائل المقترحة",
+    "warnings": "تحذيرات هامة",
+    "patientInstructions": "إرشادات للمريض"
+  },
+  "summary": "ملخص واضح لبيانات الصنف المستخرجة بالعربية"
+}`;
+
+  const rawJson = await directGeminiApiCall(
+    [{ parts: [{ text: promptText }] }],
+    systemInstruction,
+    true
+  );
+
+  try {
+    const cleaned = rawJson.replace(/```json\n?|```/g, '').trim();
+    return JSON.parse(cleaned) as ExtractedNewProduct;
+  } catch {
+    throw new Error('تعذر تحويل رد الذكاء الاصطناعي إلى بطاقة صنف منتظمة.');
+  }
+}
+
+/**
+ * Generate in-depth clinical & pharmacological information for a drug to save into the Medical Reference
+ */
+export async function generateDrugMedicalInfoWithGemini(
+  tradeName: string,
+  scientificName: string,
+  unit?: string
+): Promise<{
+  pharmacologicalAction: string;
+  indications: string;
+  dosage: string;
+  contraindications: string;
+  sideEffects: string;
+  interactions: string;
+  alternatives: string;
+  warnings: string;
+  patientInstructions: string;
+  pregnancyLactationSafety: string;
+}> {
+  const systemInstruction = `أنت مرجع صيدلاني وسريري معتمد (Clinical Pharmacologist).
+قم بتوليد معلومات طبية وسريرية موثوقة ومفصلة باللغة العربية للدواء المطلوب وفق أحدث المراجع الصيدلانية (BNF, FDA, DrugBank).`;
+
+  const promptText = `اكتب دليلاً صيدلانياً شاملاً للدواء التالي:
+- الاسم التجاري: ${tradeName}
+- الاسم العلمي والمادة الفعالة: ${scientificName}
+- الشكل الصيدلاني: ${unit || 'علبة'}
+
+أعد النتيجة حصراً بصيغة JSON:
+{
+  "pharmacologicalAction": "التأثير الدوائي وآلية العمل (Mechanism of Action)",
+  "indications": "دواعي الاستعمال الطبية المعتمدة",
+  "dosage": "الجرعات المعتادة للبالغين والأطفال وطريقة التناول",
+  "contraindications": "موانع الاستعمال المطلقة والنسبية",
+  "sideEffects": "الآثار الجانبية الشائعة والنادرة",
+  "interactions": "التداخلات مع الأدوية الأخرى والأغذية",
+  "alternatives": "البدائل المتطابقة والبدائل العلاجية المتوفرة",
+  "warnings": "التحذيرات والاحتياطات الخاصة لمرضى الكبد والكلى والضغط والسكري",
+  "patientInstructions": "نصائح وإرشادات هامة يجب إخبار المريض بها عند صرف الدواء",
+  "pregnancyLactationSafety": "مدى الأمان للحوامل والمرضعات والتصنيف الدوائي"
+}`;
+
+  const rawJson = await directGeminiApiCall(
+    [{ parts: [{ text: promptText }] }],
+    systemInstruction,
+    true
+  );
+
+  try {
+    const cleaned = rawJson.replace(/```json\n?|```/g, '').trim();
+    return JSON.parse(cleaned);
+  } catch {
+    throw new Error('تعذر توليد الدليل الطبي للدواء بواسطة الذكاء الاصطناعي.');
+  }
+}
+
+/**
+ * Interface for AI Generated Pharmacy Reports
+ */
+export interface PharmacyReportAIResult {
+  title: string;
+  reportType: 'sales' | 'inventory' | 'purchases' | 'financial' | 'expiry' | 'general';
+  periodSummary: string;
+  keyInsights: string[];
+  metrics: {
+    label: string;
+    value: string | number;
+    trend?: 'up' | 'down' | 'stable';
+    note?: string;
+  }[];
+  tableData?: {
+    headers: string[];
+    rows: (string | number)[][];
+  };
+  recommendations: string[];
+  executiveSummary: string;
+}
+
+/**
+ * Generate intelligent pharmacy, accounting, sales or inventory reports from natural language prompts
+ */
+export async function generatePharmacyReportWithGemini(
+  prompt: string,
+  contextData: {
+    productsCount: number;
+    totalStockUnits: number;
+    lowStockCount: number;
+    expiringSoonCount: number;
+    expiredCount: number;
+    salesCount: number;
+    totalSalesAmount: number;
+    purchasesCount: number;
+    totalPurchasesAmount: number;
+    customersCount: number;
+    suppliersCount: number;
+    recentSalesSample?: any[];
+    recentPurchasesSample?: any[];
+    topProductsSample?: any[];
+  }
+): Promise<PharmacyReportAIResult> {
+  const systemInstruction = `أنت مستشار مالي وإداري خبير في إدارة الصيدليات والتحليل المحاسبي (Pharmacy BI & Financial Analyst).
+تستخدم بيانات الصيدلية الحقيقية لإنشاء تقارير إدارية وتحليلية دقيقة ومبوبة مع توصيات استراتيجية قابلة للتطبيق باللغة العربية.`;
+
+  const promptText = `قم بإعداد تقرير ذكي بناءً على الطلب التالي:
+"${prompt}"
+
+بيانات الصيدلية الحالية:
+${JSON.stringify(contextData, null, 2)}
+
+أعد النتيجة حصراً بصيغة JSON وفق الهيكل التالي:
+{
+  "title": "عنوان التقرير التحليلي الواضح",
+  "reportType": "sales | inventory | purchases | financial | expiry | general",
+  "periodSummary": "ملخص الفترة أو النطاق الزمني",
+  "executiveSummary": "فقرة موجزة توضح أهم خلاصة التقرير",
+  "keyInsights": [
+    "ملاحظة تحليلية 1 مع الأرقام",
+    "ملاحظة تحليلية 2"
+  ],
+  "metrics": [
+    {
+      "label": "إجمالي المبيعات / رصيد المخزون / إلخ",
+      "value": "15,450 ر.س",
+      "trend": "up | down | stable",
+      "note": "مقارنة بالمتوسط أو حد الأمان"
+    }
+  ],
+  "tableData": {
+    "headers": ["البيان", "الكمية / القيمة", "الحالة / التقييم", "التوصية"],
+    "rows": [
+      ["أدوية المضادات الحيوية", "450 عبوة", "مخزون صحي", "استمرار التوريد الطبيعي"],
+      ["أدوية قريبة الانتهاء", "12 صنف", "تتطلب إجراء سريع", "عروض أو إرجاع للمورد"]
+    ]
+  },
+  "recommendations": [
+    "توصية عملية 1 موجهة لإدارة الصيدلية أو المحاسب",
+    "توصية عملية 2"
+  ]
+}`;
+
+  const rawJson = await directGeminiApiCall(
+    [{ parts: [{ text: promptText }] }],
+    systemInstruction,
+    true
+  );
+
+  try {
+    const cleaned = rawJson.replace(/```json\n?|```/g, '').trim();
+    return JSON.parse(cleaned) as PharmacyReportAIResult;
+  } catch {
+    throw new Error('تعذر توليد التقرير التحليلي عبر الذكاء الاصطناعي.');
+  }
+}
+
+/**
  * Check if Gemini is active
  */
 export async function checkGeminiStatus(): Promise<{ active: boolean; hasServerKey?: boolean; features: string[] }> {

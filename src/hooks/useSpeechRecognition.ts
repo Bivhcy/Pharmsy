@@ -91,7 +91,8 @@ export function useSpeechRecognition(onResultCallback?: (text: string) => void):
       const recognition = new SpeechConstructor();
       recognition.continuous = false;
       recognition.interimResults = true;
-      recognition.lang = lang;
+      // Use Arabic as default with support for device variations
+      recognition.lang = lang || 'ar-SA';
 
       recognition.onstart = () => {
         setIsListening(true);
@@ -100,15 +101,21 @@ export function useSpeechRecognition(onResultCallback?: (text: string) => void):
 
       recognition.onresult = (event: SpeechRecognitionEventLike) => {
         let finalTranscript = '';
+        let interimTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const result = event.results[i];
-          finalTranscript += result[0].transcript;
+          if (result.isFinal || (result as any)[0]?.transcript) {
+            finalTranscript += result[0].transcript;
+          } else {
+            interimTranscript += result[0].transcript;
+          }
         }
 
-        if (finalTranscript) {
-          setTranscript(finalTranscript);
+        const currentText = (finalTranscript || interimTranscript).trim();
+        if (currentText) {
+          setTranscript(currentText);
           if (onResultCallback) {
-            onResultCallback(finalTranscript);
+            onResultCallback(currentText);
           }
         }
       };
@@ -119,6 +126,15 @@ export function useSpeechRecognition(onResultCallback?: (text: string) => void):
           setError('تم حظر الوصول إلى الميكروفون. يرجى السماح للمتصفح بالوصول إلى الميكروفون.');
         } else if (event.error === 'no-speech') {
           setError('لم يتم سماع أي صوت. يرجى المحاولة مرة أخرى والتحدث بوضوح.');
+        } else if (event.error === 'language-not-supported') {
+          // If ar-SA not supported on device, try 'ar' or 'ar-EG'
+          try {
+            recognition.lang = 'ar';
+            recognition.start();
+            return;
+          } catch {
+            setError('تعذر ضبط لغة التعرف الصوتي على الجهاز.');
+          }
         } else {
           setError(`حدث خطأ في التعرف الصوتي (${event.error})`);
         }

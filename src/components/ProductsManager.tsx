@@ -18,11 +18,14 @@ import {
   ExternalLink,
   Mic,
   Tag,
+  Wand2,
+  RefreshCw,
 } from 'lucide-react';
 import { Product, Batch, Category, Warehouse, Shelf } from '../types';
 import { db } from '../db/localDatabase';
 import { searchProductsSmart } from '../utils/searchEngine';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
+import { extractProductFromPromptWithGemini } from '../utils/geminiClient';
 
 interface ProductsManagerProps {
   products: Product[];
@@ -58,6 +61,51 @@ export const ProductsManager: React.FC<ProductsManagerProps> = ({
   // Add / Edit Product Modal
   const [showProductModal, setShowProductModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+
+  // AI Autofill for product modal
+  const [aiProductPrompt, setAiProductPrompt] = useState('');
+  const [isExtractingWithAi, setIsExtractingWithAi] = useState(false);
+  const [aiExtractSuccess, setAiExtractSuccess] = useState<string | null>(null);
+
+  // Voice listener for the AI Autofill input in Product Modal
+  const {
+    isListening: isModalAiListening,
+    startListening: startModalAiListening,
+    stopListening: stopModalAiListening,
+  } = useSpeechRecognition((voiceText) => {
+    setAiProductPrompt((prev) => (prev ? `${prev} ${voiceText}` : voiceText));
+  });
+
+  const handleRunAiProductAutofill = async () => {
+    if (!aiProductPrompt.trim()) return;
+    setIsExtractingWithAi(true);
+    setAiExtractSuccess(null);
+    try {
+      const extracted = await extractProductFromPromptWithGemini(aiProductPrompt, categories);
+      if (extracted.tradeName) setPTradeName(extracted.tradeName);
+      if (extracted.scientificName) setPScientificName(extracted.scientificName);
+      if (extracted.commonNames) setPCommonNames(extracted.commonNames);
+      if (extracted.manufacturer) setPManufacturer(extracted.manufacturer);
+      if (extracted.barcode) setPBarcode(extracted.barcode);
+      if (extracted.unit) setPUnit(extracted.unit);
+      if (extracted.subUnit) setPSubUnit(extracted.subUnit);
+      if (extracted.subUnitConversion) setPConversion(extracted.subUnitConversion);
+      if (extracted.costPrice) setPCostPrice(extracted.costPrice);
+      if (extracted.salePrice) setPSalePrice(extracted.salePrice);
+      if (extracted.reorderLevel) setPReorderLevel(extracted.reorderLevel);
+      if (extracted.categoryName) {
+        const matchCat = categories.find((c) => c.name.includes(extracted.categoryName!) || extracted.categoryName!.includes(c.name));
+        if (matchCat) setPCategoryId(matchCat.id);
+      }
+      if (extracted.initialQuantity) setPInitBatchQty(extracted.initialQuantity);
+
+      setAiExtractSuccess(`تم استخراج وتعبئة بيانات (${extracted.tradeName}) بنجاح!`);
+    } catch (err: any) {
+      alert(err.message || 'فشل استخراج بيانات الدواء');
+    } finally {
+      setIsExtractingWithAi(false);
+    }
+  };
 
   // Form states for Product
   const [pTradeName, setPTradeName] = useState('');
@@ -1130,6 +1178,70 @@ export const ProductsManager: React.FC<ProductsManagerProps> = ({
               >
                 ✕
               </button>
+            </div>
+
+            {/* AI Smart Autofill Bar */}
+            <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 p-3.5 rounded-xl border border-emerald-200/80 my-3">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-emerald-600 animate-pulse" />
+                  التعبئة الذكية السريعة بالصوت أو النص عبر Gemini:
+                </span>
+                <span className="text-[10px] text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-full font-bold">
+                  توليد الاسم العلمي والأسعار والمواصفات
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <input
+                    type="text"
+                    value={aiProductPrompt}
+                    onChange={(e) => setAiProductPrompt(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleRunAiProductAutofill())}
+                    placeholder="تحدث أو اكتب اسم الدواء والمواصفات (مثال: كلافوكس 1 جم شراب، سعر شراء 25 وبيع 35)"
+                    className="w-full text-xs p-2.5 pl-9 border border-emerald-300 rounded-lg bg-white outline-none focus:border-emerald-600 shadow-2xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={isModalAiListening ? stopModalAiListening : () => startModalAiListening('ar-SA')}
+                    className={`absolute left-1.5 top-1.5 p-1 rounded-md transition cursor-pointer ${
+                      isModalAiListening ? 'bg-rose-500 text-white animate-pulse' : 'text-slate-400 hover:text-emerald-700'
+                    }`}
+                    title="تحدث بالعربية"
+                  >
+                    <Mic className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleRunAiProductAutofill}
+                  disabled={isExtractingWithAi || !aiProductPrompt.trim()}
+                  className={`px-3 py-2.5 bg-emerald-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-2xs ${
+                    isExtractingWithAi || !aiProductPrompt.trim()
+                      ? 'opacity-60 cursor-not-allowed'
+                      : 'hover:bg-emerald-800 cursor-pointer'
+                  }`}
+                >
+                  {isExtractingWithAi ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>جارٍ التعبئة...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 className="w-3.5 h-3.5 text-amber-300" />
+                      <span>تعبئة ذكية ⚡</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              {aiExtractSuccess && (
+                <div className="mt-2 text-[11px] text-emerald-800 bg-emerald-100/60 p-1.5 rounded-md flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{aiExtractSuccess}</span>
+                </div>
+              )}
             </div>
 
             <form onSubmit={handleSaveProduct} className="space-y-4 my-4">

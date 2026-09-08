@@ -14,6 +14,10 @@ import {
   Filter,
   BookOpen,
   FileSpreadsheet,
+  Sparkles,
+  Mic,
+  RefreshCw,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   Account,
@@ -31,6 +35,8 @@ import {
 import { AccountStatementReport } from './AccountStatementReport';
 import { GeneralJournalReport } from './GeneralJournalReport';
 import { buildComprehensiveJournalEntries } from '../utils/accountingLedger';
+import { generatePharmacyReportWithGemini, PharmacyReportAIResult } from '../utils/geminiClient';
+import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 
 interface ReportsManagerProps {
   accounts: Account[];
@@ -64,12 +70,84 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
   initialAccountId,
 }) => {
   const [activeReport, setActiveReport] = useState<
-    'statement' | 'journal' | 'accounts' | 'inventory' | 'customers' | 'suppliers' | 'items'
+    'statement' | 'journal' | 'accounts' | 'inventory' | 'customers' | 'suppliers' | 'items' | 'ai_analytics'
   >(initialReport || 'statement');
   const [expiryDaysFilter, setExpiryDaysFilter] = useState<number>(180);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(customers[0]?.id || '');
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>(suppliers[0]?.id || '');
   const [selectedProductId, setSelectedProductId] = useState<string>(products[0]?.id || '');
+
+  // AI Reporting State
+  const [aiReportPrompt, setAiReportPrompt] = useState('');
+  const [isGeneratingAiReport, setIsGeneratingAiReport] = useState(false);
+  const [aiReportResult, setAiReportResult] = useState<PharmacyReportAIResult | null>(null);
+
+  const { isListening, startListening, stopListening } = useSpeechRecognition((voiceText) => {
+    setAiReportPrompt((prev) => (prev ? `${prev} ${voiceText}` : voiceText));
+  });
+
+  const handleGenerateAiReport = async (customPrompt?: string) => {
+    const promptToUse = customPrompt || aiReportPrompt;
+    if (!promptToUse.trim()) return;
+    setIsGeneratingAiReport(true);
+    try {
+      const now = new Date();
+      const sixMonths = new Date();
+      sixMonths.setMonth(now.getMonth() + 6);
+
+      const totalStockUnits = batches.reduce((acc, b) => acc + (b.quantity || 0), 0);
+      const lowStockCount = products.filter((p) => {
+        const pQty = batches.filter((b) => b.productId === p.id).reduce((sum, b) => sum + b.quantity, 0);
+        return pQty <= (p.reorderLevel || 10);
+      }).length;
+
+      const expiringSoonCount = batches.filter((b) => {
+        const exp = new Date(b.expiryDate);
+        return exp > now && exp <= sixMonths && b.quantity > 0;
+      }).length;
+
+      const expiredCount = batches.filter((b) => {
+        const exp = new Date(b.expiryDate);
+        return exp <= now && b.quantity > 0;
+      }).length;
+
+      const totalSalesAmount = salesInvoices.reduce((acc, s) => acc + (s.grandTotal || 0), 0);
+      const totalPurchasesAmount = purchaseInvoices.reduce((acc, p) => acc + (p.grandTotal || 0), 0);
+
+      const contextData = {
+        productsCount: products.length,
+        totalStockUnits,
+        lowStockCount,
+        expiringSoonCount,
+        expiredCount,
+        salesCount: salesInvoices.length,
+        totalSalesAmount,
+        purchasesCount: purchaseInvoices.length,
+        totalPurchasesAmount,
+        customersCount: customers.length,
+        suppliersCount: suppliers.length,
+        recentSalesSample: salesInvoices.slice(-10).map((s) => ({
+          number: s.invoiceNumber,
+          date: s.invoiceDate,
+          amount: s.grandTotal,
+          customer: customers.find((c) => c.id === s.customerId)?.name || 'عميل نقدي',
+        })),
+        recentPurchasesSample: purchaseInvoices.slice(-10).map((p) => ({
+          number: p.invoiceNumber,
+          date: p.invoiceDate,
+          amount: p.grandTotal,
+          supplier: suppliers.find((sup) => sup.id === p.supplierId)?.name || 'مورد عام',
+        })),
+      };
+
+      const result = await generatePharmacyReportWithGemini(promptToUse, contextData);
+      setAiReportResult(result);
+    } catch (err: any) {
+      alert(err.message || 'فشل توليد التقرير');
+    } finally {
+      setIsGeneratingAiReport(false);
+    }
+  };
 
   // Comprehensive journal entries ensuring all sales/purchases/vouchers are unified
   const allJournalEntries = useMemo(() => {
@@ -225,6 +303,17 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
           >
             <Pill className="w-4 h-4" />
             تقارير الأصناف وحركة الدواء
+          </button>
+          <button
+            onClick={() => setActiveReport('ai_analytics')}
+            className={`px-4 py-2 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
+              activeReport === 'ai_analytics'
+                ? 'bg-gradient-to-r from-teal-700 to-emerald-700 text-white shadow-xs'
+                : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 font-bold'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 text-amber-400" />
+            التقارير والتحليلات بالذكاء الاصطناعي ✨
           </button>
         </div>
       </div>
@@ -839,6 +928,198 @@ export const ReportsManager: React.FC<ReportsManagerProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* 6. AI ANALYTICS & CUSTOM REPORT GENERATOR */}
+      {activeReport === 'ai_analytics' && (
+        <div className="space-y-4 text-right animate-fadeIn">
+          {/* AI Banner */}
+          <div className="bg-gradient-to-r from-emerald-800 via-teal-800 to-emerald-900 rounded-2xl p-5 text-white shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-white/10 rounded-xl">
+                <Sparkles className="w-6 h-6 text-amber-300 animate-pulse" />
+              </div>
+              <div>
+                <h3 className="text-base font-black">محلل التقارير والأعمال الذكي لصيدليتك (AI Pharmacy Analytics)</h3>
+                <p className="text-xs text-emerald-100 mt-0.5">
+                  اطلب أي تقرير محاسبي، مالي، أو مخزني بالصوت أو النص، وسيقوم الذكاء الاصطناعي بربط الأرقام وتقديم تحليلات وتوصيات استراتيجية فورية.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Prompts */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-600">اقتراحات تقارير سريعة:</span>
+              {[
+                'تقرير الأرباح التقديرية وهامش الربح للمبيعات',
+                'تحليل الأدوية الراكدة وقريبة الانتهاء خلال 6 أشهر',
+                'تقرير كفاءة التوريد والديون المستحقة للموردين',
+                'تقرير الأدوية الأكثر طلباً مقارنة بحد إعادة الطلب',
+              ].map((tpl, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => {
+                    setAiReportPrompt(tpl);
+                    handleGenerateAiReport(tpl);
+                  }}
+                  className="px-3 py-1.5 bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 rounded-lg text-xs font-bold text-slate-700 transition cursor-pointer"
+                >
+                  ⚡ {tpl}
+                </button>
+              ))}
+            </div>
+
+            {/* Input Bar */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  value={aiReportPrompt}
+                  onChange={(e) => setAiReportPrompt(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleGenerateAiReport()}
+                  placeholder="اكتب أو انطق نوع التقرير والمؤشرات المطلوبة..."
+                  className="w-full text-xs p-3 pl-10 border border-slate-300 rounded-xl focus:border-emerald-600 outline-none bg-white font-medium"
+                />
+                <button
+                  type="button"
+                  onClick={isListening ? stopListening : () => startListening('ar-SA')}
+                  className={`absolute left-2 top-2 p-1.5 rounded-lg transition cursor-pointer ${
+                    isListening ? 'bg-rose-500 text-white animate-pulse' : 'text-slate-400 hover:text-emerald-700'
+                  }`}
+                  title="تحدث بالعربية"
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleGenerateAiReport()}
+                disabled={isGeneratingAiReport || !aiReportPrompt.trim()}
+                className={`px-5 py-3 bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shrink-0 ${
+                  isGeneratingAiReport || !aiReportPrompt.trim()
+                    ? 'opacity-60 cursor-not-allowed'
+                    : 'hover:bg-emerald-800 cursor-pointer shadow-xs'
+                }`}
+              >
+                {isGeneratingAiReport ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>جارٍ إعداد وتحليل التقرير...</span>
+                  </>
+                ) : (
+                  <>
+                    <TrendingUp className="w-4 h-4 text-amber-300" />
+                    <span>توليد التقرير الذكي 📊</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Report Output */}
+          {aiReportResult && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4 animate-fadeIn">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
+                    {aiReportResult.periodSummary}
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900 mt-1 flex items-center gap-2">
+                    <BarChart3 className="w-5 h-5 text-emerald-600" />
+                    {aiReportResult.title}
+                  </h3>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>طباعة التقرير</span>
+                </button>
+              </div>
+
+              {/* Summary */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                <strong className="text-slate-900 block mb-1">📌 الخلاصة والملخص التنفيذي:</strong>
+                <p className="text-slate-700 leading-relaxed text-sm">{aiReportResult.executiveSummary}</p>
+              </div>
+
+              {/* Metrics */}
+              {aiReportResult.metrics && aiReportResult.metrics.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {aiReportResult.metrics.map((m, idx) => (
+                    <div key={idx} className="p-3.5 bg-emerald-50/50 rounded-xl border border-emerald-100 text-right">
+                      <span className="text-[11px] text-slate-500 font-bold block">{m.label}</span>
+                      <span className="text-base font-black text-emerald-950 font-mono mt-0.5 block">{m.value}</span>
+                      {m.note && <span className="text-[10px] text-slate-400 block mt-0.5">{m.note}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Table */}
+              {aiReportResult.tableData && aiReportResult.tableData.rows?.length > 0 && (
+                <div className="border border-slate-200 rounded-xl overflow-hidden text-xs">
+                  <table className="w-full text-right">
+                    <thead className="bg-slate-900 font-bold text-white">
+                      <tr>
+                        {aiReportResult.tableData.headers.map((h, i) => (
+                          <th key={i} className="p-3">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {aiReportResult.tableData.rows.map((row, rIdx) => (
+                        <tr key={rIdx} className="hover:bg-slate-50">
+                          {row.map((cell, cIdx) => (
+                            <td key={cIdx} className="p-3 text-slate-700 font-medium">{cell}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Insights and Recommendations */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                {aiReportResult.keyInsights && aiReportResult.keyInsights.length > 0 && (
+                  <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-xl">
+                    <strong className="text-blue-900 block mb-2 flex items-center gap-1.5 text-sm">
+                      <CheckCircle2 className="w-4 h-4 text-blue-600" />
+                      أهم الملاحظات والنتائج:
+                    </strong>
+                    <ul className="space-y-1.5 text-slate-700 list-disc list-inside leading-relaxed">
+                      {aiReportResult.keyInsights.map((ins, i) => (
+                        <li key={i}>{ins}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {aiReportResult.recommendations && aiReportResult.recommendations.length > 0 && (
+                  <div className="p-4 bg-amber-50/60 border border-amber-200 rounded-xl">
+                    <strong className="text-amber-900 block mb-2 flex items-center gap-1.5 text-sm">
+                      <Sparkles className="w-4 h-4 text-amber-600" />
+                      التوصيات والإجراءات المقترحة:
+                    </strong>
+                    <ul className="space-y-1.5 text-slate-700 list-disc list-inside leading-relaxed">
+                      {aiReportResult.recommendations.map((rec, i) => (
+                        <li key={i}>{rec}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
