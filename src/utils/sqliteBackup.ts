@@ -1,5 +1,11 @@
 import { sqliteManager } from '../db/sqliteEngine';
 import { db } from '../db/localDatabase';
+import {
+  isAndroidNative,
+  saveSqliteToAndroidDocuments,
+  shareAndroidBackupFile,
+  ANDROID_DOCUMENTS_PHARMSY_PATH,
+} from './androidStorageManager';
 
 export interface SqliteBackupResult {
   success: boolean;
@@ -41,6 +47,21 @@ export async function getSqliteBinaryData(): Promise<{ binary: Uint8Array; fileN
 export async function saveSqliteBackup(): Promise<SqliteBackupResult> {
   try {
     const { binary, fileName } = await getSqliteBinaryData();
+
+    // 1. If running as native Android APK, save directly to /storage/emulated/0/Documents/pharmsy
+    if (isAndroidNative()) {
+      const androidRes = await saveSqliteToAndroidDocuments(fileName, binary, 5);
+      if (androidRes.success) {
+        return {
+          success: true,
+          message: androidRes.message,
+          fileName,
+          pathSuggested: androidRes.savedPath,
+          sizeBytes: binary.byteLength,
+        };
+      }
+    }
+
     const blob = new Blob([binary], { type: 'application/x-sqlite3' });
 
     // Check if File System Access API (showSaveFilePicker) is supported
@@ -108,53 +129,85 @@ export async function saveSqliteBackup(): Promise<SqliteBackupResult> {
 }
 
 /**
- * Shares the SQLite backup file directly via Web Share API
+ * Shares the SQLite backup file directly via native Android Share Sheet or Web Share API
  * to WhatsApp, Google Drive, Gmail, Telegram, Bluetooth, etc.
+ * Includes graceful fallback if browser restricts permissions (e.g. iframe Permission denied).
  */
 export async function shareSqliteBackup(): Promise<SqliteBackupResult> {
   try {
     const { binary, fileName } = await getSqliteBinaryData();
+
+    // 1. If running in native Android app, use Capacitor native share
+    if (isAndroidNative()) {
+      try {
+        const nativeShare = await shareAndroidBackupFile(fileName, binary);
+        if (nativeShare.shared) {
+          return {
+            success: true,
+            message: nativeShare.message,
+            fileName,
+            pathSuggested: `${ANDROID_DOCUMENTS_PHARMSY_PATH}/${fileName}`,
+            sizeBytes: binary.byteLength,
+          };
+        }
+      } catch (nativeErr) {
+        console.warn('Native share error, falling back:', nativeErr);
+      }
+    }
+
+    // 2. In Web environment, try Web Share API
     const file = new File([binary], fileName, {
       type: 'application/x-sqlite3',
     });
 
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({
-        title: 'نسخة احتياطية لقاعدة بيانات الصيدلية (SQLite 3)',
-        text: `ملف قاعدة بيانات SQLite 3 الرسمي لصيدلية الشفاء (${fileName}) - احفظه في Google Drive أو شاركه عبر WhatsApp.`,
-        files: [file],
-      });
+    let webShareAttempted = false;
+    if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        webShareAttempted = true;
+        await navigator.share({
+          title: 'نسخة احتياطية لقاعدة بيانات الصيدلية (SQLite 3)',
+          text: `ملف قاعدة بيانات SQLite 3 الرسمي لصيدلية الشفاء (${fileName}) - احفظه في Google Drive أو شاركه عبر WhatsApp.`,
+          files: [file],
+        });
 
-      return {
-        success: true,
-        message: 'تم فتح نافذة المشاركة بنجاح لإرسال الملف إلى Google Drive أو WhatsApp أو أي تطبيق آخر!',
-        fileName,
-        pathSuggested: TARGET_BACKUP_PATH,
-        sizeBytes: binary.byteLength,
-      };
-    } else {
-      // Fallback: If device doesn't support sharing files, trigger download and notify
-      await saveSqliteBackup();
-      return {
-        success: true,
-        message:
-          'المتصفح لا يدعم مشاركة الملفات مباشرة في نافذة النظام، تم تنزيل ملف .sqlite لجهازك ويمكنك إرساله يدوياً عبر WhatsApp أو رفعه لـ Google Drive.',
-        fileName,
-        pathSuggested: TARGET_BACKUP_PATH,
-        sizeBytes: binary.byteLength,
-      };
+        return {
+          success: true,
+          message: 'تم فتح نافذة المشاركة بنجاح لإرسال الملف إلى Google Drive أو WhatsApp أو أي تطبيق آخر!',
+          fileName,
+          pathSuggested: TARGET_BACKUP_PATH,
+          sizeBytes: binary.byteLength,
+        };
+      } catch (shareErr: any) {
+        if (shareErr?.name === 'AbortError') {
+          return {
+            success: true,
+            message: 'تم إلغاء المشاركة بواسطة المستخدم.',
+            fileName,
+            pathSuggested: TARGET_BACKUP_PATH,
+            sizeBytes: binary.byteLength,
+          };
+        }
+        // Permission denied (NotAllowedError / SecurityError) in iframes or browsers that reject file sharing
+        console.warn('Web Share permission denied or not supported, falling back to direct download:', shareErr?.message);
+      }
     }
+
+    // 3. Fallback: Automatically save/download the file directly so the user is never blocked
+    const saveRes = await saveSqliteBackup();
+    return {
+      success: true,
+      message: webShareAttempted
+        ? `نظراً لقيود إذن المشاركة في المتصفح، تم تنزيل ملف قاعدة البيانات (${fileName}) وحفظه في جهازك بنجاح. يمكنك الآن رفعه لجوجل درايف أو إرساله عبر واتساب.`
+        : `تم تنزيل وحفظ ملف قاعدة البيانات (${fileName}) بنجاح لجهازك. يمكنك إرساله ومشاركته عبر واتساب أو جوجل درايف.`,
+      fileName,
+      pathSuggested: saveRes.pathSuggested || TARGET_BACKUP_PATH,
+      sizeBytes: binary.byteLength,
+    };
   } catch (error: any) {
-    if (error.name === 'AbortError') {
-      return {
-        success: false,
-        message: 'تم إلغاء المشاركة بواسطة المستخدم.',
-      };
-    }
-    console.error('Error sharing SQLite backup:', error);
+    console.error('Error preparing SQLite backup:', error);
     return {
       success: false,
-      message: error.message || 'حدث خطأ أثناء محاولة المشاركة',
+      message: error?.message || 'حدث خطأ أثناء حفظ النسخة الاحتياطية',
     };
   }
 }

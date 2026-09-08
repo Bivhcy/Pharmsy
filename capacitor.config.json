@@ -2,5 +2,8 @@
   "appId": "com.pharmaccount.app",
   "appName": "PharmAccount",
   "webDir": "dist",
-  "bundledWebRuntime": false
+  "bundledWebRuntime": false,
+  "plugins": {
+    "Filesystem": {}
+  }
 }

@@ -54,6 +54,7 @@ import { MedicalInfoManager } from './components/MedicalInfoManager';
 import { UsersManager } from './components/UsersManager';
 import { CommandPalette } from './components/CommandPalette';
 import { SqliteBackupModal } from './components/SqliteBackupModal';
+import { GeminiOrderAssistant } from './components/GeminiOrderAssistant';
 import { searchProductsSmart } from './utils/searchEngine';
 import { useSpeechRecognition } from './hooks/useSpeechRecognition';
 import {
@@ -667,6 +668,28 @@ export default function App() {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* VIEW: GEMINI AI PHARMACY ASSISTANT */}
+        {activeTab === 'gemini_assistant' && (
+          <div className="space-y-4">
+            <GeminiOrderAssistant
+              products={products}
+              batches={batches}
+              customers={customers}
+              suppliers={suppliers}
+              warehouses={warehouses}
+              shelves={shelves}
+              currentUser={currentUser}
+              onDataUpdated={loadAllData}
+              onTransferToSales={() => {
+                setActiveTab('sales');
+              }}
+              onTransferToPurchases={() => {
+                setActiveTab('purchases');
+              }}
+            />
           </div>
         )}
 

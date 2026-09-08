@@ -1,6 +1,6 @@
 {
   "name": "PharmAccount - نظام المحاسبة والصيدليات المحلي",
   "description": "تطبيق محاسبي متكامل لإدارة الصيدليات يعمل محلياً بالكامل (Offline-First) مع شجرة حسابات هرمية، إدارة الأصناف والصلاحيات والرفوف، المشتريات والمبيعات، والسندات والدليل الطبي للصيادلة.",
-  "requestFramePermissions": ["microphone"],
+  "requestFramePermissions": ["microphone", "camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,4 +1,13 @@
 import { getSqliteBinaryData, restoreFromSqliteBinary, TARGET_BACKUP_PATH } from './sqliteBackup';
+import {
+  isAndroidNative,
+  initPharmsyFolder,
+  saveSqliteToAndroidDocuments,
+  readAndroidBackup,
+  deleteAndroidBackup,
+  shareAndroidBackupFile,
+  ANDROID_DOCUMENTS_PHARMSY_PATH,
+} from './androidStorageManager';
 
 export interface AutoBackupRecord {
   id: string;
@@ -358,11 +367,19 @@ export async function performAutoBackup(
       savedToDisk: false,
     };
 
-    // 2. Write to connected directory if available
-    const dirHandle = await getSavedDirectoryHandle();
-    if (dirHandle) {
-      const diskSaved = await writeToDirectoryAndPrune(dirHandle, fileName, binary, 5);
-      record.savedToDisk = diskSaved;
+    // 2. Write to Android native Documents/pharmsy or web connected directory
+    if (isAndroidNative()) {
+      const androidSave = await saveSqliteToAndroidDocuments(fileName, binary, 5);
+      if (androidSave.success) {
+        record.savedToDisk = true;
+        record.pathSuggested = androidSave.savedPath;
+      }
+    } else {
+      const dirHandle = await getSavedDirectoryHandle();
+      if (dirHandle) {
+        const diskSaved = await writeToDirectoryAndPrune(dirHandle, fileName, binary, 5);
+        record.savedToDisk = diskSaved;
+      }
     }
 
     // 3. Save to IndexedDB and rotate to keep strictly 5 latest
@@ -423,11 +440,23 @@ export async function restoreFromBackupRecord(recordId: string): Promise<boolean
       const req = store.get(recordId);
       req.onsuccess = async () => {
         const record = req.result as AutoBackupRecord;
-        if (!record || !record.binary) {
+        if (!record) {
           resolve(false);
           return;
         }
-        const ok = await restoreFromSqliteBinary(record.binary);
+
+        let binaryData = record.binary;
+        // If binary is missing from IDB and running on Android, try reading from disk
+        if (!binaryData && isAndroidNative() && record.fileName) {
+          binaryData = (await readAndroidBackup(record.fileName)) || undefined;
+        }
+
+        if (!binaryData) {
+          resolve(false);
+          return;
+        }
+
+        const ok = await restoreFromSqliteBinary(binaryData);
         if (ok) {
           dispatchBackupEvent('restored', record);
         }
@@ -458,38 +487,85 @@ export function downloadBackupRecord(record: AutoBackupRecord): void {
 }
 
 /**
- * Shares a specific AutoBackupRecord via Web Share API
+ * Shares a specific AutoBackupRecord via native Android Share Sheet or Web Share API.
+ * Gracefully falls back to direct download if permissions are restricted.
  */
-export async function shareBackupRecord(record: AutoBackupRecord): Promise<boolean> {
-  if (!record.binary) return false;
-  const file = new File([record.binary], record.fileName, { type: 'application/x-sqlite3' });
+export async function shareBackupRecord(
+  record: AutoBackupRecord
+): Promise<{ success: boolean; message: string }> {
+  let binary = record.binary;
+  if (!binary && isAndroidNative()) {
+    binary = (await readAndroidBackup(record.fileName)) || undefined;
+  }
+  if (!binary) {
+    return { success: false, message: 'تعذر العثور على محتوى ملف النسخة الاحتياطية' };
+  }
 
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  // 1. Try native Android share if available
+  if (isAndroidNative()) {
     try {
+      const nativeShareRes = await shareAndroidBackupFile(record.fileName, binary);
+      if (nativeShareRes.shared) {
+        return { success: true, message: nativeShareRes.message };
+      }
+    } catch {
+      // Continue to web/download fallback
+    }
+  }
+
+  // 2. Try Web Share
+  const file = new File([binary], record.fileName, { type: 'application/x-sqlite3' });
+  let attemptedWebShare = false;
+
+  if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      attemptedWebShare = true;
       await navigator.share({
         title: 'نسخة احتياطية لقاعدة بيانات الصيدلية (SQLite 3)',
         text: `ملف قاعدة بيانات SQLite 3 (${record.fileName}) - مسار المستندات: ${TARGET_BACKUP_PATH}`,
         files: [file],
       });
-      return true;
+      return { success: true, message: 'تم فتح نافذة المشاركة بنجاح.' };
     } catch (e: any) {
-      if (e.name === 'AbortError') return false;
-      throw e;
+      if (e?.name === 'AbortError') {
+        return { success: true, message: 'تم إلغاء المشاركة بواسطة المستخدم.' };
+      }
+      console.warn('Web share restricted, downloading instead:', e?.message || e);
     }
-  } else {
-    downloadBackupRecord(record);
-    return true;
   }
+
+  // 3. Fallback: Download file directly
+  downloadBackupRecord({ ...record, binary });
+  return {
+    success: true,
+    message: attemptedWebShare
+      ? `نظراً لقيود إذن المشاركة في المتصفح، تم تنزيل ملف (${record.fileName}) لجهازك بنجاح لمشاركته يدوياً.`
+      : `تم تنزيل النسخة الاحتياطية (${record.fileName}) بنجاح لجهازك.`,
+  };
 }
 
 /**
- * Deletes a single backup record from IndexedDB
+ * Deletes a single backup record from IndexedDB and physical Android storage
  */
 export async function deleteBackupRecord(recordId: string): Promise<boolean> {
   try {
     const idb = await openAutoBackupsDB();
     const tx = idb.transaction(STORE_BACKUPS, 'readwrite');
-    tx.objectStore(STORE_BACKUPS).delete(recordId);
+    const store = tx.objectStore(STORE_BACKUPS);
+
+    const getReq = store.get(recordId);
+    getReq.onsuccess = async () => {
+      const rec = getReq.result as AutoBackupRecord;
+      if (rec?.fileName && isAndroidNative()) {
+        try {
+          await deleteAndroidBackup(rec.fileName);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    store.delete(recordId);
     dispatchBackupEvent('backup_deleted', { id: recordId });
     return true;
   } catch {
@@ -513,6 +589,7 @@ function dispatchBackupEvent(eventType: string, detail: any): void {
 
 /**
  * Initializes the background scheduler:
+ * - Creates /storage/emulated/0/Documents/pharmsy immediately if on Android
  * - Hourly check (every 1 hour)
  * - On application close / leave (beforeunload, pagehide, visibilitychange)
  */
@@ -521,6 +598,15 @@ export function initAutoBackupScheduler(): () => void {
     return () => {};
   }
   isSchedulerInitialized = true;
+
+  // Immediately initialize and create /storage/emulated/0/Documents/pharmsy on app start
+  initPharmsyFolder()
+    .then((res) => {
+      console.log('Pharmsy Documents folder ready status:', res);
+    })
+    .catch((err) => {
+      console.warn('initPharmsyFolder error on startup:', err);
+    });
 
   // 1. Hourly interval checker (runs every 60 seconds to check if 1 hour has elapsed)
   const intervalId = setInterval(() => {

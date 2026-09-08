@@ -44,6 +44,11 @@ import {
   connectBackupDirectory,
   disconnectBackupDirectory,
 } from '../utils/autoBackupManager';
+import {
+  isAndroidNative,
+  initPharmsyFolder,
+  ANDROID_DOCUMENTS_PHARMSY_PATH,
+} from '../utils/androidStorageManager';
 import { db } from '../db/localDatabase';
 
 interface SqliteBackupModalProps {
@@ -182,6 +187,22 @@ export const SqliteBackupModal: React.FC<SqliteBackupModalProps> = ({
     }
   };
 
+  const handleEnsureAndroidFolder = async () => {
+    setIsLoading(true);
+    setStatusMsg({ text: 'جارٍ فحص وإنشاء مجلد pharmsy بذاكرة الهاتف داخل المستندات...', type: 'info' });
+    try {
+      const res = await initPharmsyFolder();
+      setStatusMsg({
+        text: res.message,
+        type: res.success ? 'success' : 'error',
+      });
+    } catch (e: any) {
+      setStatusMsg({ text: e?.message || 'فشل فحص مجلد الهاتف', type: 'error' });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   // Actions on individual backups in the 5-slots pool
   const handleDownloadSingleRecord = (rec: AutoBackupRecord) => {
     downloadBackupRecord(rec);
@@ -190,8 +211,8 @@ export const SqliteBackupModal: React.FC<SqliteBackupModalProps> = ({
 
   const handleShareSingleRecord = async (rec: AutoBackupRecord) => {
     try {
-      await shareBackupRecord(rec);
-      setStatusMsg({ text: `تم فتح نافذة المشاركة لملف (${rec.fileName}).`, type: 'success' });
+      const res = await shareBackupRecord(rec);
+      setStatusMsg({ text: res.message, type: res.success ? 'success' : 'info' });
     } catch (e: any) {
       setStatusMsg({ text: e.message || 'فشل فتح نافذة المشاركة', type: 'error' });
     }
@@ -521,7 +542,7 @@ export const SqliteBackupModal: React.FC<SqliteBackupModalProps> = ({
                   <div className="flex items-center gap-2">
                     <HardDrive className="w-4 h-4 text-amber-700 shrink-0" />
                     <h4 className="text-xs sm:text-sm font-black text-amber-950">
-                      مجلد الحفظ في ذاكرة الجهاز (Android Storage):
+                      مجلد الحفظ في ذاكرة الهاتف (Android Documents Storage):
                     </h4>
                   </div>
                   <div className="flex items-center gap-2">
@@ -532,7 +553,17 @@ export const SqliteBackupModal: React.FC<SqliteBackupModalProps> = ({
                       <Copy className="w-3 h-3" />
                       {copiedPath ? 'تم النسخ!' : 'نسخ المسار'}
                     </button>
-                    {autoSettings.directoryConnected ? (
+
+                    {isAndroidNative() ? (
+                      <button
+                        onClick={handleEnsureAndroidFolder}
+                        disabled={isLoading}
+                        className="text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1 rounded-lg font-bold flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                      >
+                        <FolderCheck className="w-3.5 h-3.5" />
+                        فحص وتأكيد إنشاء المجلد في الهاتف
+                      </button>
+                    ) : autoSettings.directoryConnected ? (
                       <button
                         onClick={handleDisconnectDirectory}
                         className="text-[11px] bg-rose-100 text-rose-800 hover:bg-rose-200 px-2.5 py-1 rounded-lg font-bold transition cursor-pointer"
@@ -554,16 +585,21 @@ export const SqliteBackupModal: React.FC<SqliteBackupModalProps> = ({
 
                 <div className="font-mono text-xs bg-white text-slate-800 px-3 py-2 rounded-xl border border-amber-200 dir-ltr text-left select-all font-semibold flex items-center justify-between">
                   <span>{TARGET_BACKUP_PATH}</span>
-                  {autoSettings.directoryConnected && (
+                  {isAndroidNative() ? (
+                    <span className="text-[10px] text-emerald-800 bg-emerald-100 font-bold px-2 py-0.5 rounded flex items-center gap-1">
+                      <FolderCheck className="w-3 h-3 text-emerald-600" />
+                      مجلد نشط وظاهر في "ملفاتي" بالهاتف
+                    </span>
+                  ) : autoSettings.directoryConnected ? (
                     <span className="text-[10px] text-emerald-700 bg-emerald-100 font-bold px-2 py-0.5 rounded flex items-center gap-1">
                       <FolderCheck className="w-3 h-3" />
                       متصل بالكتابة المباشرة
                     </span>
-                  )}
+                  ) : null}
                 </div>
 
                 <p className="text-[11px] text-amber-900 mt-2 leading-relaxed">
-                  💡 <strong>إدارة المساحة وحذف القديم:</strong> تُحفظ النسخ بصيغة <code className="bg-amber-200/70 px-1 rounded font-bold font-mono">.sqlite</code>، ويقوم النظام تلقائياً بتدوير النسخ وحذف النسخة السادسة وما قبلها، لتبقى دائماً أحدث 5 نسخ فقط جاهزة للاسترجاع أو المشاركة.
+                  💡 <strong>الإنشاء التلقائي وإدارة المساحة:</strong> يتم أولاً إنشاء مجلد <code className="bg-amber-200/70 px-1 rounded font-bold font-mono">pharmsy</code> تلقائياً بداخل مجلد المستندات <code className="bg-amber-200/70 px-1 rounded font-bold font-mono">/storage/emulated/0/Documents/</code> بذاكرة الهاتف الداخلية الظاهرة للمستخدم في تطبيق "ملفاتي / مدير الملفات"، وتُحفظ النسخ بصيغة <code className="bg-amber-200/70 px-1 rounded font-bold font-mono">.sqlite</code> مع حذف أي نسخة تزيد عن 5 نسخ تلقائياً لتوفير مساحة الذاكرة.
                 </p>
               </div>
 

@@ -40,6 +40,7 @@ import {
 import { db } from '../db/localDatabase';
 import { searchProductsSmart } from '../utils/searchEngine';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
+import { GeminiOrderAssistant } from './GeminiOrderAssistant';
 
 interface SalesManagerProps {
   customers: Customer[];
@@ -64,7 +65,8 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
   onDataUpdated,
   canCreate,
 }) => {
-  const [activeTab, setActiveTab] = useState<'pos' | 'new_standard_invoice' | 'invoices' | 'customers'>('pos');
+  const [activeTab, setActiveTab] = useState<'pos' | 'new_standard_invoice' | 'invoices' | 'customers' | 'gemini_ai'>('pos');
+  const [showGeminiModal, setShowGeminiModal] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [invoiceTypeFilter, setInvoiceTypeFilter] = useState<'all' | 'pos' | 'credit' | 'cash'>('all');
   const [selectedInvoice, setSelectedInvoice] = useState<SalesInvoice | null>(null);
@@ -345,6 +347,48 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
     if (activeTab === 'new_standard_invoice') {
       setStdCustomerId(newCustomer.id);
     }
+  };
+
+  // Transfer items directly from Gemini AI Order / Prescription into POS cart or Standard Invoice
+  const handleTransferFromGemini = (orderData: {
+    customerId?: string;
+    items: { product: Product; quantity: number; unitPrice: number; discount: number }[];
+    notes?: string;
+  }) => {
+    const newCartItems = [...cart];
+    for (const it of orderData.items) {
+      const bestBatch =
+        getBestBatch(it.product.id, selectedWarehouseId) ||
+        batches.find((b) => b.productId === it.product.id) || {
+          id: `batch-auto-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          productId: it.product.id,
+          batchNumber: 'GEN-2026',
+          expiryDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+          warehouseId: selectedWarehouseId || warehouses[0]?.id || 'wh-1',
+          shelfId: undefined,
+          quantity: 100,
+          costPrice: it.product.costPrice || it.unitPrice * 0.75,
+          salePrice: it.unitPrice,
+          createdAt: new Date().toISOString(),
+        };
+
+      const shelf = shelves.find((s) => s.id === bestBatch.shelfId);
+      newCartItems.push({
+        product: it.product,
+        batch: bestBatch,
+        shelf,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        total: it.quantity * it.unitPrice - (it.discount || 0),
+      });
+    }
+
+    setCart(newCartItems);
+    if (orderData.notes) {
+      setPosNotes((prev) => (prev ? `${prev} | ${orderData.notes}` : orderData.notes || ''));
+    }
+    setActiveTab('pos');
+    setShowGeminiModal(false);
   };
 
   // Complete POS Checkout:
@@ -790,8 +834,39 @@ export const SalesManager: React.FC<SalesManagerProps> = ({
           >
             دليل العملاء والحسابات ({customers.length})
           </button>
+
+          <button
+            onClick={() => setActiveTab('gemini_ai')}
+            className={`px-4 py-2 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 border border-emerald-300 ${
+              activeTab === 'gemini_ai'
+                ? 'bg-gradient-to-r from-emerald-800 to-teal-700 text-white shadow-xs'
+                : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 text-amber-500 animate-pulse" />
+            مساعد جيميني الذكي للفواتير ✨
+          </button>
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* TAB 0: GEMINI AI ORDER & PRESCRIPTION ASSISTANT                           */}
+      {/* ========================================================================= */}
+      {activeTab === 'gemini_ai' && (
+        <div className="space-y-4">
+          <GeminiOrderAssistant
+            products={products}
+            batches={batches}
+            customers={customers}
+            suppliers={[]}
+            warehouses={warehouses}
+            shelves={shelves}
+            currentUser={{ id: 'u1', name: 'الكاشير', role: 'admin' }}
+            onDataUpdated={onDataUpdated}
+            onTransferToSales={handleTransferFromGemini}
+          />
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* TAB 1: FAST DAILY POS INVOICE (تسجيل نقداً باسم العميل النقدي تلقائياً)   */}

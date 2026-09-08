@@ -12,6 +12,7 @@ import {
   Printer,
   RotateCcw,
   FileText,
+  Sparkles,
 } from 'lucide-react';
 import {
   Supplier,
@@ -22,8 +23,10 @@ import {
   PurchaseItem,
   Account,
   JournalEntry,
+  Batch,
 } from '../types';
 import { db } from '../db/localDatabase';
+import { GeminiOrderAssistant } from './GeminiOrderAssistant';
 
 interface PurchasesManagerProps {
   suppliers: Supplier[];
@@ -46,7 +49,7 @@ export const PurchasesManager: React.FC<PurchasesManagerProps> = ({
   onDataUpdated,
   canCreate,
 }) => {
-  const [activeTab, setActiveTab] = useState<'invoices' | 'new_invoice' | 'suppliers'>('invoices');
+  const [activeTab, setActiveTab] = useState<'invoices' | 'new_invoice' | 'suppliers' | 'gemini_ai'>('invoices');
   const [search, setSearch] = useState('');
   const [selectedInvoice, setSelectedInvoice] = useState<PurchaseInvoice | null>(null);
 
@@ -67,6 +70,39 @@ export const PurchasesManager: React.FC<PurchasesManagerProps> = ({
   const [shippingCost, setShippingCost] = useState<number>(0);
   const [discountTotal, setDiscountTotal] = useState<number>(0);
   const [invoiceNotes, setInvoiceNotes] = useState('');
+
+  // Handle transfer from Gemini AI Order / Purchase suggestions
+  const handleTransferFromGemini = (orderData: {
+    supplierId?: string;
+    items: { product: Product; quantity: number; costPrice: number }[];
+    notes?: string;
+  }) => {
+    if (orderData.supplierId) {
+      setSupplierId(orderData.supplierId);
+    }
+    const newItems: PurchaseItem[] = orderData.items.map((it, idx) => {
+      const defaultShelf = shelves.find((s) => s.warehouseId === warehouseId) || shelves[0];
+      return {
+        productId: it.product.id,
+        batchNumber: `BAT-${new Date().getFullYear()}-${String(idx + 1).padStart(2, '0')}`,
+        expiryDate: new Date(Date.now() + 500 * 24 * 3600 * 1000).toISOString().slice(0, 10),
+        warehouseId: warehouseId || warehouses[0]?.id || '',
+        shelfId: defaultShelf?.id || '',
+        quantity: it.quantity,
+        costPrice: it.costPrice,
+        taxAmount: 0,
+        total: it.quantity * it.costPrice,
+      };
+    });
+
+    if (newItems.length > 0) {
+      setItems(newItems);
+    }
+    if (orderData.notes) {
+      setInvoiceNotes((prev) => (prev ? `${prev} | ${orderData.notes}` : orderData.notes || ''));
+    }
+    setActiveTab('new_invoice');
+  };
 
   // Invoice Items rows
   const [items, setItems] = useState<PurchaseItem[]>([
@@ -401,8 +437,36 @@ export const PurchasesManager: React.FC<PurchasesManagerProps> = ({
           >
             دليل الموردين وشركات الأدوية ({suppliers.length})
           </button>
+          <button
+            onClick={() => setActiveTab('gemini_ai')}
+            className={`px-4 py-2 text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 border border-sky-300 ${
+              activeTab === 'gemini_ai'
+                ? 'bg-gradient-to-r from-sky-800 to-teal-700 text-white shadow-xs'
+                : 'bg-sky-50 text-sky-800 hover:bg-sky-100'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
+            أمر شراء ذكي عبر جيميني ✨
+          </button>
         </div>
       </div>
+
+      {/* Tab 0: Gemini AI Order Assistant */}
+      {activeTab === 'gemini_ai' && (
+        <div className="space-y-4">
+          <GeminiOrderAssistant
+            products={products}
+            batches={[]}
+            customers={[]}
+            suppliers={suppliers}
+            warehouses={warehouses}
+            shelves={shelves}
+            currentUser={{ id: 'u1', name: 'أمين المستودع', role: 'admin' }}
+            onDataUpdated={onDataUpdated}
+            onTransferToPurchases={handleTransferFromGemini}
+          />
+        </div>
+      )}
 
       {/* Tab 1: Invoices List */}
       {activeTab === 'invoices' && (

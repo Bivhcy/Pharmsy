@@ -326,6 +326,15 @@ class SqliteManager {
         permissions_json TEXT NOT NULL,
         createdAt TEXT
       );
+
+      CREATE TABLE IF NOT EXISTS ai_assistant_logs (
+        id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        prompt TEXT,
+        actionType TEXT,
+        result_json TEXT,
+        applied INTEGER DEFAULT 0
+      );
     `);
 
     this.db.run(`

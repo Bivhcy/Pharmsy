@@ -16,10 +16,13 @@ import {
   Mic,
   Database,
   Share2,
+  Sparkles,
+  Key,
 } from 'lucide-react';
 import { User, SystemNotification } from '../types';
 import { db, DatabaseSnapshot } from '../db/localDatabase';
 import { SqliteBackupModal } from './SqliteBackupModal';
+import { GeminiApiKeyModal } from './GeminiApiKeyModal';
 
 interface HeaderProps {
   currentUser: User;
@@ -45,6 +48,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [showNotifs, setShowNotifs] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const [showGeminiKeyModal, setShowGeminiKeyModal] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
 
   const expiredCount = notifications.filter((n) => n.type === 'expired').length;
@@ -101,6 +105,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const navItems = [
     { id: 'dashboard', label: 'الرئيسية والمؤشرات' },
+    { id: 'gemini_assistant', label: 'مساعد جيميني الذكي ✨', badge: 'AI' },
     { id: 'sales', label: 'المبيعات ونقطة البيع (POS)', permission: currentUser.permissions.canCreateSales },
     { id: 'purchases', label: 'المشتريات والموردين', permission: currentUser.permissions.canCreatePurchases },
     { id: 'products', label: 'الأصناف والمخزون والرفوف', permission: currentUser.permissions.canManageProducts },
@@ -125,6 +130,15 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5">
+          <button
+            onClick={() => setShowGeminiKeyModal(true)}
+            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 transition px-2.5 py-1 rounded-lg cursor-pointer border border-amber-500/40 text-xs font-bold shadow-2xs"
+            title="مصادقة وإعداد مفتاح Google Gemini AI للأوامر الصوتية والروشتات"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+            <span>مفتاح الذكاء الاصطناعي ✨</span>
+          </button>
+
           <button
             onClick={() => setShowBackupModal(true)}
             className="flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-600 text-white transition px-2.5 py-1 rounded-lg cursor-pointer border border-emerald-500/40 text-xs font-bold shadow-2xs"
@@ -397,6 +411,13 @@ export const Header: React.FC<HeaderProps> = ({
         isOpen={showBackupModal}
         onClose={() => setShowBackupModal(false)}
         onDataRestored={onDataRefresh}
+      />
+
+      {/* Gemini AI Key & Setup Modal */}
+      <GeminiApiKeyModal
+        isOpen={showGeminiKeyModal}
+        onClose={() => setShowGeminiKeyModal(false)}
+        onKeyConfigured={onDataRefresh}
       />
     </header>
   );
