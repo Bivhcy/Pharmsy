@@ -75,7 +75,7 @@ app.post("/api/gemini/validate-key", async (req, res) => {
     if (!key || typeof key !== "string" || key.trim().length < 10) {
       return res.status(400).json({
         success: false,
-        error: "الرجاء إدخال مفتاح API صحيح من Google AI Studio (يبدأ بـ AIza...).",
+        error: "الرجاء إدخال مفتاح API صحيح من Google AI Studio (يبدأ عادةً بـ AQ. أو AIza...).",
       });
     }
 

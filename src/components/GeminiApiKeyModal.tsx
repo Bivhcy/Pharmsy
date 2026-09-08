@@ -272,7 +272,7 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
                       <span className="text-emerald-600 font-mono">3.</span> نسخ ولصق
                     </p>
                     <p className="text-[11px] leading-relaxed">
-                      انسخ المفتاح (يبدأ بـ <span className="font-mono text-emerald-700">AIzaSy...</span>) والصقه في الحقل أدناه.
+                      اضغط على <b className="text-slate-800">أيقونة النسخ (المربعين 📋)</b> بجانب المفتاح (يبدأ بـ <span className="font-mono text-emerald-700">AQ.</span> أو <span className="font-mono text-emerald-700">AIza...</span>) ثم الصقه هنا.
                     </p>
                   </div>
                 </div>
@@ -311,7 +311,7 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
                       setApiKey(e.target.value);
                       setValidationResult(null);
                     }}
-                    placeholder="مثال: AIzaSyD..."
+                    placeholder="مثال: AQ.Ab8RN6... أو AIzaSy..."
                     className="w-full pl-28 pr-4 py-3 bg-white rounded-2xl border border-slate-300 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 text-slate-900 font-mono text-xs transition outline-hidden shadow-2xs"
                   />
 
