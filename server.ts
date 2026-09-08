@@ -72,6 +72,8 @@ app.get("/api/gemini/status", (req, res) => {
 app.post("/api/gemini/validate-key", async (req, res) => {
   try {
     const key = (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey || process.env.GEMINI_API_KEY;
+    const selectedModel = (req.headers["x-gemini-model"] as string) || req.body?.model || "gemini-3.8-flash";
+
     if (!key || typeof key !== "string" || key.trim().length < 10) {
       return res.status(400).json({
         success: false,
@@ -84,15 +86,31 @@ app.post("/api/gemini/validate-key", async (req, res) => {
       return res.status(400).json({ success: false, error: "تعذر إنشاء اتصال بالمفتاح المقدم." });
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents: "مرحباً، تحقق من صحة اتصال تطبيق PharmAccount لإدارة الصيدليات بالذكاء الاصطناعي.",
-    });
+    let response;
+    let modelUsed = selectedModel;
+    try {
+      response = await ai.models.generateContent({
+        model: selectedModel,
+        contents: "مرحباً، تحقق من صحة اتصال تطبيق PharmAccount لإدارة الصيدليات بالذكاء الاصطناعي.",
+      });
+    } catch (modelErr: any) {
+      // Auto-fallback if the specified model is deprecated/unknown
+      if (selectedModel !== "gemini-flash-latest") {
+        response = await ai.models.generateContent({
+          model: "gemini-flash-latest",
+          contents: "مرحباً، تحقق من صحة اتصال تطبيق PharmAccount لإدارة الصيدليات بالذكاء الاصطناعي.",
+        });
+        modelUsed = "gemini-flash-latest";
+      } else {
+        throw modelErr;
+      }
+    }
 
     return res.json({
       success: true,
-      message: "تم التحقق بنجاح من صلاحية المفتاح والاتصال بنموذج Gemini!",
+      message: `تم التحقق بنجاح من صلاحية المفتاح والاتصال بنموذج (${modelUsed})!`,
       reply: response.text?.slice(0, 100) || "الاتصال ناجح ومستقر.",
+      modelUsed,
     });
   } catch (error: any) {
     console.error("Gemini validate-key error:", error);
@@ -110,6 +128,7 @@ app.post("/api/gemini/parse-order", async (req, res) => {
   try {
     const { prompt, productsCatalog, customersList, suppliersList, orderType } = req.body;
     const clientKey = (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey;
+    const selectedModel = (req.headers["x-gemini-model"] as string) || req.body?.model || "gemini-3.8-flash";
 
     if (!prompt || typeof prompt !== "string") {
       return res.status(400).json({ error: "الرجاء كتابة أو نطق تفاصيل الفاتورة أو الأمر المطلوب." });
@@ -152,7 +171,7 @@ app.post("/api/gemini/parse-order", async (req, res) => {
 6. النصائح والتحذيرات: اذكر أي ملاحظات هامة، تفاعلات محتملة، أو تنبيه بنقص دواء.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: selectedModel,
       contents: `قائمة المنتجات المتوفرة في الصيدلية:
 ${catalogSnippet}
 
@@ -283,6 +302,7 @@ app.post("/api/gemini/analyze-prescription", async (req, res) => {
   try {
     const { imageBase64, mimeType = "image/jpeg", productsCatalog } = req.body;
     const clientKey = (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey;
+    const selectedModel = (req.headers["x-gemini-model"] as string) || req.body?.model || "gemini-3.8-flash";
 
     if (!imageBase64) {
       return res.status(400).json({ error: "الرجاء إرسال صورة الروشتة أو الفاتورة لمعالجتها." });
@@ -329,7 +349,7 @@ ${catalogSnippet}
 5. كتابة إرشادات الاستخدام الموجهة للمريض باللغة العربية.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: selectedModel,
       contents: {
         parts: [imagePart, { text: textPrompt }],
       },
@@ -420,6 +440,7 @@ app.post("/api/gemini/suggest-alternatives", async (req, res) => {
   try {
     const { drugName, scientificName, productsCatalog } = req.body;
     const clientKey = (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey;
+    const selectedModel = (req.headers["x-gemini-model"] as string) || req.body?.model || "gemini-3.8-flash";
 
     const ai = getGenAI(clientKey);
     if (!ai) {
@@ -439,7 +460,7 @@ app.post("/api/gemini/suggest-alternatives", async (req, res) => {
       : "";
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: selectedModel,
       contents: `أنت صيدلي استشاري. الدواء المطلوب هو: "${drugName}" (الاسم العلمي: "${scientificName || ""}").
 من قائمة أصناف الصيدلية المتاحة التالية:
 ${catalogSnippet}
@@ -506,6 +527,7 @@ app.post("/api/gemini/chat", async (req, res) => {
   try {
     const { message, history = [], pharmacyContext } = req.body;
     const clientKey = (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey;
+    const selectedModel = (req.headers["x-gemini-model"] as string) || req.body?.model || "gemini-3.8-flash";
 
     if (!message) {
       return res.status(400).json({ error: "الرسالة مطلوبة." });
@@ -532,7 +554,7 @@ app.post("/api/gemini/chat", async (req, res) => {
 - اسم الصيدلية: صيدلية الشفاء التخصصية`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: selectedModel,
       contents: message,
       config: {
         systemInstruction,

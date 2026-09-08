@@ -17,13 +17,18 @@ import {
   X,
   RefreshCw,
   Trash2,
+  Cpu,
+  Sliders,
 } from 'lucide-react';
 import {
   getStoredApiKey,
   setStoredApiKey,
   clearStoredApiKey,
+  getStoredModel,
+  setStoredModel,
   validateApiKeyWithGemini,
   checkGeminiStatus,
+  AVAILABLE_GEMINI_MODELS,
 } from '../utils/geminiClient';
 
 interface GeminiApiKeyModalProps {
@@ -39,21 +44,35 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
 }) => {
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.8-flash');
+  const [customModelName, setCustomModelName] = useState('');
   const [isValidating, setIsValidating] = useState(false);
   const [validationResult, setValidationResult] = useState<{
     success: boolean;
     message: string;
     reply?: string;
+    usedModel?: string;
   } | null>(null);
   const [hasServerKey, setHasServerKey] = useState(false);
   const [isCopiedLink, setIsCopiedLink] = useState(false);
-  const [activeTab, setActiveTab] = useState<'setup' | 'android_guide' | 'faq'>('setup');
+  const [activeTab, setActiveTab] = useState<'setup' | 'models' | 'android_guide' | 'faq'>('setup');
 
   useEffect(() => {
     if (isOpen) {
-      const stored = getStoredApiKey();
-      setApiKey(stored);
+      const storedKey = getStoredApiKey();
+      setApiKey(storedKey);
       setValidationResult(null);
+
+      const storedModel = getStoredModel();
+      const isKnown = AVAILABLE_GEMINI_MODELS.some((m) => m.id === storedModel && !m.isCustom);
+      if (isKnown) {
+        setSelectedModel(storedModel);
+        setCustomModelName('');
+      } else {
+        setSelectedModel('custom');
+        setCustomModelName(storedModel);
+      }
+
       checkGeminiStatus().then((status) => {
         setHasServerKey(Boolean(status.hasServerKey));
       });
@@ -62,25 +81,34 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
 
   if (!isOpen) return null;
 
+  const getEffectiveModelName = () => {
+    if (selectedModel === 'custom') {
+      return customModelName.trim() || 'gemini-3.8-flash';
+    }
+    return selectedModel;
+  };
+
   const handleTestAndSave = async () => {
     const keyToTest = apiKey.trim();
     if (!keyToTest) {
       setValidationResult({
         success: false,
-        message: 'يرجى إدخال مفتاح API أولاً (يبدأ عادةً بـ AIzaSy...).',
+        message: 'يرجى إدخال مفتاح API أولاً (يبدأ عادةً بـ AQ. أو AIza...).',
       });
       return;
     }
 
+    const modelToUse = getEffectiveModelName();
     setIsValidating(true);
     setValidationResult(null);
 
-    const result = await validateApiKeyWithGemini(keyToTest);
+    const result = await validateApiKeyWithGemini(keyToTest, modelToUse);
     setIsValidating(false);
     setValidationResult(result);
 
     if (result.success) {
       setStoredApiKey(keyToTest);
+      setStoredModel(result.usedModel || modelToUse);
       if (onKeyConfigured) {
         onKeyConfigured();
       }
@@ -133,14 +161,16 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
               <Sparkles className="w-6 h-6 animate-pulse" />
             </div>
             <div>
-              <h2 className="text-lg font-black tracking-tight flex items-center gap-2">
-                مصادقة وإعداد Google Gemini AI
-                <span className="bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 text-[11px] px-2 py-0.5 rounded-full">
-                  Flash 3.8
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-black tracking-tight">
+                  مصادقة وإعداد Google Gemini AI
+                </h2>
+                <span className="bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 text-[11px] px-2 py-0.5 rounded-full font-mono">
+                  {getEffectiveModelName()}
                 </span>
-              </h2>
+              </div>
               <p className="text-xs text-emerald-100/80 mt-0.5">
-                تفعيل الأوامر الصوتية، قراءة الروشتات بالكاميرا، وبدائل الأدوية (ويب وأندرويد)
+                تخصيص النموذج، تفعيل الأوامر الصوتية، قراءة الروشتات بالكاميرا، وبدائل الأدوية
               </p>
             </div>
           </div>
@@ -155,106 +185,121 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
         </div>
 
         {/* Modal Navigation Tabs */}
-        <div className="flex items-center gap-2 border-b border-slate-200 px-5 pt-3 bg-slate-50">
+        <div className="flex items-center gap-2 border-b border-slate-200 px-5 pt-3 bg-slate-50 overflow-x-auto">
           <button
             onClick={() => setActiveTab('setup')}
-            className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 cursor-pointer ${
+            className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'setup'
                 ? 'border-emerald-600 text-emerald-800'
                 : 'border-transparent text-slate-500 hover:text-slate-700'
             }`}
           >
             <Key className="w-3.5 h-3.5" />
-            إعداد المفتاح والمصادقة
+            المفتاح والمصادقة
+          </button>
+
+          <button
+            onClick={() => setActiveTab('models')}
+            className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer ${
+              activeTab === 'models'
+                ? 'border-emerald-600 text-emerald-800'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5 text-amber-500" />
+            اختيار وتخصيص النموذج (Model)
           </button>
 
           <button
             onClick={() => setActiveTab('android_guide')}
-            className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 cursor-pointer ${
+            className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'android_guide'
                 ? 'border-emerald-600 text-emerald-800'
                 : 'border-transparent text-slate-500 hover:text-slate-700'
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" />
-            دليل تطبيق الأندرويد (APK)
+            دليل الأندرويد (APK)
           </button>
 
           <button
             onClick={() => setActiveTab('faq')}
-            className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 cursor-pointer ${
+            className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'faq'
                 ? 'border-emerald-600 text-emerald-800'
                 : 'border-transparent text-slate-500 hover:text-slate-700'
             }`}
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            الأسئلة الشائعة والمجانية
+            الأسئلة والمجانية
           </button>
         </div>
 
-        {/* Modal Body with scroll */}
-        <div className="p-5 overflow-y-auto space-y-5 text-slate-700 text-sm flex-1">
+        {/* Modal Scrollable Body */}
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 text-slate-700 text-xs">
           {/* ========================================================= */}
-          {/* TAB 1: SETUP & AUTHENTICATION                             */}
+          {/* TAB 1: SETUP & API KEY ENTRY                              */}
           {/* ========================================================= */}
           {activeTab === 'setup' && (
-            <div className="space-y-5">
-              {/* Status Alert */}
-              {hasServerKey ? (
-                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 flex items-start gap-3">
-                  <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  <div className="text-xs">
-                    <p className="font-bold text-emerald-900">
-                      خادم الويب مهيأ مسبقاً بمفتاح Gemini الافتراضي
-                    </p>
-                    <p className="text-emerald-700 mt-0.5">
-                      يمكنك استخدام النظام مباشرة، أو إدخال مفتاحك الشخصي أدناه لحفظه على هاتفك وتطبيق الأندرويد لضمان استقلالية الاستهلاك وحصتك المجانية الخاصة.
-                    </p>
-                  </div>
+            <div className="space-y-4">
+              {/* Active Model Indicator with Quick Switcher */}
+              <div className="bg-slate-100/90 rounded-2xl p-3.5 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span className="text-xs font-bold text-slate-800">النموذج المختار للطلبات:</span>
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => {
+                      const newModel = e.target.value;
+                      setSelectedModel(newModel);
+                      if (newModel !== 'custom') {
+                        setStoredModel(newModel);
+                      }
+                    }}
+                    className="bg-white px-2.5 py-1 rounded-lg border border-slate-300 text-emerald-800 font-mono text-xs font-bold outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                  >
+                    {AVAILABLE_GEMINI_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              ) : (
-                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-start gap-3">
-                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                  <div className="text-xs">
-                    <p className="font-bold text-amber-900">
-                      يلزم توفير مفتاح Google Gemini API لتشغيل ميزات الذكاء الاصطناعي
-                    </p>
-                    <p className="text-amber-700 mt-0.5">
-                      المفتاح مجاني 100% من Google، ولا يتطلب أي بطاقة دفع أو اشتراك مالي. اتبع الخطوات السريعة أدناه.
-                    </p>
-                  </div>
-                </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('models')}
+                  className="text-[11px] text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-1 underline cursor-pointer self-end sm:self-auto"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  تفاصيل ومقارنة النماذج
+                </button>
+              </div>
 
-              {/* Step by step guide card */}
-              <div className="bg-slate-50 rounded-2xl border border-slate-200 p-4 space-y-3">
+              {/* Step 1-2-3 Quick Guide */}
+              <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                    <span className="w-5 h-5 rounded-full bg-emerald-700 text-white flex items-center justify-center text-[11px]">
-                      1
-                    </span>
-                    كيفية استخراج مفتاح Google Gemini مجاناً في دقيقة:
+                  <h3 className="font-bold text-slate-900 flex items-center gap-2 text-xs">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    خطوات استخراج المفتاح المجاني من Google (خلال دقيقة واحدة):
                   </h3>
-
                   <a
                     href="https://aistudio.google.com/app/apikey"
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-white px-3 py-1 rounded-xl border border-emerald-300 shadow-2xs hover:bg-emerald-50 transition"
+                    className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 bg-white px-2.5 py-1 rounded-lg border border-emerald-300 shadow-2xs hover:shadow-xs transition"
                   >
-                    <span>فتح Google AI Studio</span>
+                    <span>فتح الموقع الرسمي</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs text-slate-600">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-slate-600">
                   <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
                     <p className="font-bold text-slate-800 mb-1 flex items-center gap-1">
                       <span className="text-emerald-600 font-mono">1.</span> تسجيل الدخول
                     </p>
                     <p className="text-[11px] leading-relaxed">
-                      ادخل على <span className="font-mono text-emerald-800">aistudio.google.com</span> بحساب Gmail الخاص بك.
+                      سجّل دخولك بحساب Google (Gmail) العادي مجاناً في Google AI Studio.
                     </p>
                   </div>
 
@@ -374,7 +419,7 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
                     {isValidating ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>جاري فحص المفتاح والاتصال...</span>
+                        <span>جاري فحص المفتاح والاتصال بنموذج {getEffectiveModelName()}...</span>
                       </>
                     ) : (
                       <>
@@ -409,7 +454,109 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
           )}
 
           {/* ========================================================= */}
-          {/* TAB 2: ANDROID (APK) INSTRUCTIONS                         */}
+          {/* TAB 2: MODEL SELECTOR & CUSTOMIZATION                     */}
+          {/* ========================================================= */}
+          {activeTab === 'models' && (
+            <div className="space-y-4 animate-fadeIn">
+              <div className="bg-amber-50/90 border border-amber-200/90 rounded-2xl p-4 text-slate-700 space-y-2">
+                <h3 className="font-bold text-slate-900 flex items-center gap-2 text-xs">
+                  <Cpu className="w-4 h-4 text-amber-700" />
+                  مرونة اختيار النموذج وتفادي انتهاء الصلاحية مستقبلاً:
+                </h3>
+                <p className="text-[11px] leading-relaxed text-slate-600">
+                  تتيح لك هذه الميزة تحديد نموذج Google Gemini المطلوب بدقة، أو استخدام خيار{' '}
+                  <b className="text-slate-800">"Gemini Flash Latest (تحديث تلقائي مستمر)"</b> الذي يضمن الترقية التلقائية إلى أحدث جيل تصدره Google مع مرور السنوات دون أي تعديل في الكود.
+                </p>
+              </div>
+
+              {/* Models List */}
+              <div className="space-y-2.5">
+                {AVAILABLE_GEMINI_MODELS.map((model) => {
+                  const isSelected = selectedModel === model.id;
+                  return (
+                    <div
+                      key={model.id}
+                      onClick={() => {
+                        setSelectedModel(model.id);
+                        if (!model.isCustom) {
+                          setStoredModel(model.id);
+                        }
+                      }}
+                      className={`p-3.5 rounded-2xl border-2 transition cursor-pointer flex items-start justify-between gap-3 ${
+                        isSelected
+                          ? 'border-emerald-600 bg-emerald-50/50 shadow-xs'
+                          : 'border-slate-200 hover:border-slate-300 bg-white'
+                      }`}
+                    >
+                      <div className="space-y-1 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center ${
+                            isSelected ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300'
+                          }`}>
+                            {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                          </span>
+                          <span className="font-black text-slate-800 text-xs">{model.name}</span>
+                          {model.badge && (
+                            <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                              {model.badge}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 pr-5.5 leading-relaxed">{model.description}</p>
+
+                        {/* If custom is selected, show input */}
+                        {model.isCustom && isSelected && (
+                          <div className="mt-3 pr-5.5 space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                            <label className="block text-[11px] font-bold text-slate-700">
+                              اكتب اسم النموذج المخصص كما تعلنه Google:
+                            </label>
+                            <input
+                              type="text"
+                              value={customModelName}
+                              onChange={(e) => {
+                                setCustomModelName(e.target.value);
+                                setStoredModel(e.target.value);
+                              }}
+                              placeholder="مثال: gemini-3.8-flash أو gemini-4.0-flash"
+                              className="w-full px-3 py-2 bg-white rounded-xl border border-slate-300 text-xs font-mono text-slate-900 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-hidden"
+                            />
+                            <p className="text-[10px] text-slate-400">
+                              سيتم إرسال هذا الاسم مباشرة في طلبات API والتحقق من صلاحيته.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      <code className="text-[10px] font-mono bg-slate-100 px-2 py-1 rounded text-slate-600 shrink-0">
+                        {model.id}
+                      </code>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Test with selected model button */}
+              <div className="pt-2 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStoredModel(getEffectiveModelName());
+                    setActiveTab('setup');
+                  }}
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs shadow-2xs transition cursor-pointer"
+                >
+                  حفظ النموذج والانتقال للمفتاح ←
+                </button>
+
+                <span className="text-[11px] text-slate-500">
+                  النموذج النشط: <b className="text-emerald-800 font-mono">{getEffectiveModelName()}</b>
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* TAB 3: ANDROID (APK) INSTRUCTIONS                         */}
           {/* ========================================================= */}
           {activeTab === 'android_guide' && (
             <div className="space-y-4">
@@ -418,45 +565,27 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
                   <Smartphone className="w-4 h-4 text-sky-700" />
                   كيف يعمل الذكاء الاصطناعي في تطبيق أندرويد للهواتف (APK)؟
                 </h3>
-                <p className="text-xs text-slate-700 leading-relaxed">
-                  عند تثبيت ملف الـ APK الخاص بنظام <b>PharmAccount</b> على هاتفك المحمول أو التابلت، يتم حفظ المفتاح بأمان داخل ذاكرة التطبيق المحلية المشفرة.
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  عند تصدير وتشغيل التطبيق كملف APK على هاتفك أو جهازك اللوحي، يتصل التطبيق مباشرة بخوادم Google Gemini باستخدام مفتاحك والنموذج الذي تختاره، بدون الحاجة لأي سيرفر وسيط.
                 </p>
               </div>
 
-              <div className="space-y-3 text-xs">
-                <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-1.5">
-                  <p className="font-black text-slate-900 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-sky-700 text-white flex items-center justify-center text-[10px]">
-                      A
-                    </span>
-                    تصوير الروشتات الطبية بكاميرا الهاتف مباشرة:
-                  </p>
-                  <p className="text-slate-600 text-[11px] leading-relaxed pr-7">
-                    بمجرد فتح تبويب <b>"قارئ وماسح الروشتات"</b>، اضغط على زر <b>الكاميرا</b> لالتقاط صورة للروشتة المكتوبة بخط يد الطبيب؛ حيث يقوم نموذج <b>Gemini Vision</b> بقراءتها واستخراج الأدوية وإضافتها لسلة المبيعات فوراً.
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-600">
+                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-1.5">
+                  <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
+                    📷 كاميرا قراءة الروشتات
+                  </h4>
+                  <p className="text-[11px] leading-relaxed">
+                    اضغط على أيقونة الكاميرا في شاشة المبيعات أو المساعد، التقط صورة الروشتة بوضوح، وسيتم استخراج الأصناف والجرعات ومطابقتها مع المخزون تلقائياً.
                   </p>
                 </div>
 
-                <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-1.5">
-                  <p className="font-black text-slate-900 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-sky-700 text-white flex items-center justify-center text-[10px]">
-                      B
-                    </span>
-                    الأوامر الصوتية باللغة العربية عبر الميكروفون:
-                  </p>
-                  <p className="text-slate-600 text-[11px] leading-relaxed pr-7">
-                    اضغط على زر <b>الميكروفون</b> وتحدث بصوتك (مثال: <i>"فاتورة كاش للعميل محمد: علبتين بنادول ومرهم فيوسيدين مع خصم خمسة ريال"</i>)، وسيقوم النظام بتجهيز الفاتورة وترحيلها لنقطة البيع.
-                  </p>
-                </div>
-
-                <div className="bg-white p-3.5 rounded-2xl border border-slate-200 space-y-1.5">
-                  <p className="font-black text-slate-900 flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-full bg-sky-700 text-white flex items-center justify-center text-[10px]">
-                      C
-                    </span>
-                    العمل دون الحاجة لتهيئة سيرفرات معقدة:
-                  </p>
-                  <p className="text-slate-600 text-[11px] leading-relaxed pr-7">
-                    كل طلبات الذكاء الاصطناعي تذهب مباشرة من هاتفك المحمول إلى خوادم Google السحابية فائقة السرعة باستخدام مفتاحك، بينما تظل كافة بيانات الأدوية والفواتير والعملاء محفوظة ومحميّة في قاعدة بيانات SQLite المحلية على هاتفك.
+                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-1.5">
+                  <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
+                    🎙️ الأوامر الصوتية الذكية
+                  </h4>
+                  <p className="text-[11px] leading-relaxed">
+                    اضغط على زر الميكروفون وانطق الطلب (مثال: "بيع 2 علبة بنادول للعميل محمد نقداً") وسيقوم الذكاء الاصطناعي بتجهيز الفاتورة فوراً.
                   </p>
                 </div>
               </div>
@@ -464,59 +593,32 @@ export const GeminiApiKeyModal: React.FC<GeminiApiKeyModalProps> = ({
           )}
 
           {/* ========================================================= */}
-          {/* TAB 3: FAQ & FREE TIER DETAILS                            */}
+          {/* TAB 4: FAQ & FREE QUOTA                                   */}
           {/* ========================================================= */}
           {activeTab === 'faq' && (
-            <div className="space-y-3 text-xs">
-              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-1">
-                <p className="font-black text-slate-900">
-                  هل مفتاح Google Gemini مجاني حقاً؟
-                </p>
-                <p className="text-slate-600 text-[11px] leading-relaxed">
-                  نعم، تمنح شركة Google كل مستخدم حصة مجانية سخية يومياً تصل إلى <b>1,500 استعلام مجاني يومياً</b> لنموذج <span className="font-mono font-bold">gemini-flash</span>، وهو ما يكفي صيدلية نشطة لإصدار مئات الفواتير والروشتات يومياً دون أي رسوم.
+            <div className="space-y-3">
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-1">
+                <h4 className="font-bold text-slate-900 text-xs">هل الخدمة مجانية فعلاً؟</h4>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  نعم، تمنح Google حصة مجانية يومية سخية (Free Tier) تصل إلى 15 استعلام في الدقيقة و 1,500 استعلام يومياً لنموذج Flash، وهي كافية تماماً لتشغيل صيدلية نشطة بالكامل دون أي رسوم أو الحاجة لبطاقة بنكية.
                 </p>
               </div>
 
-              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-1">
-                <p className="font-black text-slate-900">
-                  أين يتم حفظ المفتاح؟ وهل يمكن لأحد رؤيته؟
-                </p>
-                <p className="text-slate-600 text-[11px] leading-relaxed">
-                  يتم تخزين المفتاح محلياً على جهازك / هاتفك فقط في مساحة التخزين الآمنة للمتصفح والتطبيق (Local Storage & SQLite). لا يتم إرسال المفتاح لأي أطراف ثالثة سوى واجهة Google الرسمية للمصادقة.
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-1">
+                <h4 className="font-bold text-slate-900 text-xs">أين يتم حفظ مفتاح API والنموذج؟</h4>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  يتم حفظ المفتاح والنموذج محلياً في مساحة التخزين الآمنة للمتصفح أو الهاتف (`localStorage`). لا يتم إرسال المفتاح لأي طرف ثالث سوى Google مباشرة.
                 </p>
               </div>
 
-              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-1">
-                <p className="font-black text-slate-900">
-                  ماذا أفعل إذا ظهرت رسالة خطأ أثناء معالجة الروشتة أو الفاتورة؟
-                </p>
-                <p className="text-slate-600 text-[11px] leading-relaxed">
-                  تأكد أولاً من اتصال جهازك بالإنترنت، ثم افتح هذه النافذة واضغط على <b>"اختبار وحفظ المفتاح"</b> للتأكد من صلاحيته وعدم تجاوزه للحصة المحددة من Google AI Studio.
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-1">
+                <h4 className="font-bold text-slate-900 text-xs">ماذا أفعل عند ظهور أخطاء في الاتصال؟</h4>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  تأكد من اتصال هاتفك بالإنترنت، ومن صحة المفتاح من Google AI Studio، أو جرّب تبديل النموذج إلى <code className="bg-white px-1 font-mono text-emerald-800">gemini-flash-latest</code>.
                 </p>
               </div>
             </div>
           )}
-        </div>
-
-        {/* Modal Bottom Footer */}
-        <div className="bg-slate-100 px-5 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
-          <div className="flex items-center gap-2">
-            <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                apiKey || hasServerKey ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
-              }`}
-            />
-            <span className="font-bold text-slate-700">
-              حالة الذكاء الاصطناعي:{' '}
-              {apiKey || hasServerKey ? (
-                <span className="text-emerald-700">نشط وجاهز للاستخدام</span>
-              ) : (
-                <span className="text-amber-700">في انتظار إدخال المفتاح</span>
-              )}
-            </span>
-          </div>
-
-          <span className="text-[11px] text-slate-400 font-mono">PharmAccount v2.6.0 AI Engine</span>
         </div>
       </div>
     </div>

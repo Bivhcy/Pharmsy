@@ -64,6 +64,102 @@ export interface DrugAlternativesResult {
 }
 
 const GEMINI_STORAGE_KEY = 'pharmaccount_gemini_api_key';
+const GEMINI_MODEL_STORAGE_KEY = 'pharmaccount_gemini_model';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+export interface GeminiModelOption {
+  id: string;
+  name: string;
+  description: string;
+  badge?: string;
+  isCustom?: boolean;
+}
+
+export const AVAILABLE_GEMINI_MODELS: GeminiModelOption[] = [
+  {
+    id: 'gemini-3.8-flash',
+    name: 'Gemini 3.8 Flash (الافتراضي)',
+    description: 'النموذج الأحدث والأسرع مجاناً - فائق السرعة لقراءة الروشتات والأوامر الصوتية',
+    badge: 'موصى به',
+  },
+  {
+    id: 'gemini-3.7-flash',
+    name: 'Gemini 3.7 Flash',
+    description: 'النموذج الهجين الذكي مع قدرات تفكير متقدمة وسرعة فائقة',
+    badge: 'ذكي وهجين',
+  },
+  {
+    id: 'gemini-3.6-flash',
+    name: 'Gemini 3.6 Flash',
+    description: 'إصدار فلاش سريع ومستقر جداً للمهام الصيدلية اليومية',
+  },
+  {
+    id: 'gemini-3.5-flash',
+    name: 'Gemini 3.5 Flash',
+    description: 'نموذج فلاش خفيف وسريع لمعالجة الفواتير والأوامر',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash-Lite',
+    description: 'الأخف وزناً والأوفر استهلاكاً - استجابة فورية للأجهزة المحمولة',
+    badge: 'خفيف وسريع',
+  },
+  {
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash-Lite',
+    description: 'إصدار لايت فائق السرعة ومناسب للاتصالات الضعيفة',
+  },
+  {
+    id: 'gemini-3.1-pro-preview',
+    name: 'Gemini 3.1 Pro Preview',
+    description: 'أعلى دقة في التحليل والاستشارات الصيدلانية المعقدة واكتشاف التفاعلات',
+    badge: 'دقة فائقة (Pro)',
+  },
+  {
+    id: 'gemini-3-flash-preview',
+    name: 'Gemini 3 Flash Preview',
+    description: 'إصدار تمهيدي سريع من الجيل الثالث لنماذج فلاش',
+  },
+  {
+    id: 'gemini-flash-latest',
+    name: 'Gemini Flash Latest (تحديث تلقائي مستمر)',
+    description: 'يتصل تلقائياً بأحدث إصدار فلاش تصدره Google لتفادي أي توقف مستقبلي للنماذج',
+    badge: 'تحديث تلقائي',
+  },
+  {
+    id: 'custom',
+    name: 'كتابة اسم نموذج مخصص (Custom Model)',
+    description: 'يتيح لك كتابة أي اسم نموذج تصدره Google في المستقبل يدوياً',
+    isCustom: true,
+  },
+];
+
+/**
+ * Get stored user Gemini Model
+ */
+export function getStoredModel(): string {
+  try {
+    return localStorage.getItem(GEMINI_MODEL_STORAGE_KEY) || DEFAULT_GEMINI_MODEL;
+  } catch {
+    return DEFAULT_GEMINI_MODEL;
+  }
+}
+
+/**
+ * Save user Gemini Model
+ */
+export function setStoredModel(model: string): void {
+  try {
+    const trimmed = model.trim();
+    if (trimmed) {
+      localStorage.setItem(GEMINI_MODEL_STORAGE_KEY, trimmed);
+    } else {
+      localStorage.setItem(GEMINI_MODEL_STORAGE_KEY, DEFAULT_GEMINI_MODEL);
+    }
+  } catch (err) {
+    console.error('Error storing Gemini Model:', err);
+  }
+}
 
 /**
  * Get stored user Gemini API Key
@@ -103,7 +199,7 @@ export function clearStoredApiKey(): void {
 }
 
 /**
- * Build headers including user's stored Gemini API Key if available
+ * Build headers including user's stored Gemini API Key and Model if available
  */
 function getApiHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
@@ -113,14 +209,23 @@ function getApiHeaders(): Record<string, string> {
   if (key) {
     headers['x-gemini-api-key'] = key;
   }
+  const model = getStoredModel();
+  if (model) {
+    headers['x-gemini-model'] = model;
+  }
   return headers;
 }
 
 /**
  * Validate an API key against the server or directly via Google Gemini REST API
  */
-export async function validateApiKeyWithGemini(key: string): Promise<{ success: boolean; message: string; reply?: string }> {
+export async function validateApiKeyWithGemini(
+  key: string,
+  modelName?: string
+): Promise<{ success: boolean; message: string; reply?: string; usedModel?: string }> {
   const cleanKey = key.trim();
+  const targetModel = (modelName || getStoredModel() || DEFAULT_GEMINI_MODEL).trim();
+
   if (!cleanKey || cleanKey.length < 10) {
     return {
       success: false,
@@ -135,8 +240,9 @@ export async function validateApiKeyWithGemini(key: string): Promise<{ success: 
       headers: {
         'Content-Type': 'application/json',
         'x-gemini-api-key': cleanKey,
+        'x-gemini-model': targetModel,
       },
-      body: JSON.stringify({ apiKey: cleanKey }),
+      body: JSON.stringify({ apiKey: cleanKey, model: targetModel }),
     });
 
     const contentType = response.headers.get('content-type') || '';
@@ -145,8 +251,9 @@ export async function validateApiKeyWithGemini(key: string): Promise<{ success: 
       if (response.ok && resJson.success) {
         return {
           success: true,
-          message: resJson.message || 'تم التحقق بنجاح من المفتاح والاتصال!',
+          message: resJson.message || `تم التحقق بنجاح من المفتاح والاتصال بنموذج (${targetModel})!`,
           reply: resJson.reply,
+          usedModel: targetModel,
         };
       } else if (!response.ok && resJson.error) {
         return {
@@ -161,7 +268,7 @@ export async function validateApiKeyWithGemini(key: string): Promise<{ success: 
 
   // 2. Client-side Direct Validation Fallback (For Android APK / Mobile / Standalone)
   try {
-    const directUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cleanKey)}`;
+    const directUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
     const directRes = await fetch(directUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -180,18 +287,41 @@ export async function validateApiKeyWithGemini(key: string): Promise<{ success: 
 
     const directData = await directRes.json();
     if (!directRes.ok) {
-      const errDetail = directData?.error?.message || 'المفتاح غير صالح أو الحساب لا يملك صلاحية الوصول.';
+      // If the selected model is deprecated or not found, try fallback to gemini-flash-latest
+      if (targetModel !== 'gemini-flash-latest') {
+        const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(cleanKey)}`;
+        const fallbackRes = await fetch(fallbackUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: 'مرحباً، تحقق من صحة الاتصال.' }] }],
+          }),
+        });
+        const fallbackData = await fallbackRes.json();
+        if (fallbackRes.ok) {
+          const candidateText = fallbackData?.candidates?.[0]?.content?.parts?.[0]?.text || 'الاتصال بالذكاء الاصطناعي نشط ومستقر.';
+          return {
+            success: true,
+            message: `تم التحقق بنجاح (باستخدام التبديل التلقائي إلى gemini-flash-latest)!`,
+            reply: candidateText.slice(0, 100),
+            usedModel: 'gemini-flash-latest',
+          };
+        }
+      }
+
+      const errDetail = directData?.error?.message || 'المفتاح غير صالح أو الحساب لا يملك صلاحية الوصول لهذا النموذج.';
       return {
         success: false,
-        message: `خطأ في مصادقة المفتاح: ${errDetail}`,
+        message: `خطأ في مصادقة المفتاح مع نموذج (${targetModel}): ${errDetail}`,
       };
     }
 
     const candidateText = directData?.candidates?.[0]?.content?.parts?.[0]?.text || 'الاتصال بالذكاء الاصطناعي نشط ومستقر.';
     return {
       success: true,
-      message: 'تم التحقق بنجاح من صحة المفتاح واتصال Google Gemini على هاتفك وجهازك!',
+      message: `تم التحقق بنجاح من صحة المفتاح واتصال النموذج (${targetModel})!`,
       reply: candidateText.slice(0, 100),
+      usedModel: targetModel,
     };
   } catch (err: any) {
     return {
@@ -250,7 +380,8 @@ async function directGeminiApiCall(
     throw new Error('يرجى إدخال مفتاح Google Gemini API أولاً من إعدادات الذكاء الاصطناعي.');
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`;
+  const chosenModel = getStoredModel() || DEFAULT_GEMINI_MODEL;
+  let url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(key)}`;
   const body: any = {
     contents,
   };
@@ -267,11 +398,24 @@ async function directGeminiApiCall(
     };
   }
 
-  const res = await fetch(url, {
+  let res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+
+  // If the chosen model is not available or deprecated, auto-fallback to gemini-flash-latest
+  if (!res.ok && chosenModel !== 'gemini-flash-latest') {
+    const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(key)}`;
+    const fallbackRes = await fetch(fallbackUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (fallbackRes.ok) {
+      res = fallbackRes;
+    }
+  }
 
   const resJson = await res.json().catch(() => null);
   if (!res.ok || !resJson) {
